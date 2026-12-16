@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=6, max_length=128)
+    name: str = Field(default="", max_length=60)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    name: str
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: UserOut
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    template: str = Field(default="blank", pattern="^(blank|python|c|web)$")
+    mode: str = Field(default="cloud", pattern="^(cloud|local)$")
+
+
+class WorkspaceRename(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class FileWriteRequest(BaseModel):
+    path: str
+    content: str = ""
+
+
+class FileCreateRequest(BaseModel):
+    path: str
+    is_dir: bool = False
+
+
+class FileRenameRequest(BaseModel):
+    path: str
+    new_name: str = Field(min_length=1, max_length=255)
+
+
+class ChatRequest(BaseModel):
+    workspace_id: str
+    message: str = Field(min_length=1, max_length=8000)
+    conversation_id: str | None = None
+    context_path: str | None = None
+    context_content: str | None = None
+    context_selection: str | None = None

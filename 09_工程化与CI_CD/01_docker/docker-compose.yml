@@ -1,0 +1,84 @@
+# CloudCode 生产栈（单台 ECS + Docker Compose）
+# 使用方法见 10_部署上架/01_ecs/01_部署手册.md
+# 构建上下文为仓库根目录：docker compose -f 09_工程化与CI_CD/01_docker/docker-compose.yml --env-file 09_工程化与CI_CD/01_docker/.env.prod up -d --build
+#
+# 重要：sandbox 容器由后端通过 docker.sock 启动，并把工作区目录按“宿主机绝对路径”挂载进沙箱容器。
+# 因此要求 CLOUDCODE_DATA_DIR 在宿主机与 backend 容器内路径完全一致（默认 /opt/cloudcode/data）。
+# 若修改，请同时修改 CLOUDCODE_DATA_DIR 与 backend 的 DATA_DIR。
+
+name: cloudcode
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cloudcode
+      POSTGRES_USER: cloudcode
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cloudcode -d cloudcode"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [cloudcode-net]
+    # 不暴露端口到公网；仅 compose 网络内可达
+
+  redis:
+    image: redis:7.2-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [cloudcode-net]
+
+  backend:
+    build:
+      context: ../../..
+      dockerfile: 09_工程化与CI_CD/01_docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DATA_DIR: /opt/cloudcode/data
+      FRONTEND_DIST: /app/frontend_dist
+      DATABASE_URL: postgresql+asyncpg://cloudcode:${POSTGRES_PASSWORD}@postgres:5432/cloudcode
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (>=32 bytes random)}
+      JWT_EXPIRE_MINUTES: "10080"
+      SEED_DEMO: "false"
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com/v1}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      SANDBOX_PROVIDER: docker
+      SANDBOX_IMAGE: cloudcode-sandbox:latest
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://ide.example.com}
+    volumes:
+      # 路径需与容器内一致，供 docker.sock 启动沙箱容器时按同路径 bind 挂载
+      - ${CLOUDCODE_DATA_DIR:-/opt/cloudcode/data}:${CLOUDCODE_DATA_DIR:-/opt/cloudcode/data}
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "127.0.0.1:8000:8000"   # 仅本机 Nginx 访问
+    networks: [cloudcode-net]
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  pg_data:
+  redis_data:
+
+networks:
+  cloudcode-net:
+    driver: bridge

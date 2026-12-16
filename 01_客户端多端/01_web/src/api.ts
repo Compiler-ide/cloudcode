@@ -1,0 +1,252 @@
+import type {
+  AiSettings,
+  SystemStatus,
+  TreeNode,
+  User,
+  Workspace,
+} from './types';
+
+const TOKEN_KEY = 'cloudcode_token';
+const AI_KEY = 'cloudcode_ai_settings';
+
+export const TOKEN_STORAGE_KEY = TOKEN_KEY;
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function loadAiSettings(): AiSettings {
+  try {
+    const raw = localStorage.getItem(AI_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        baseUrl: String(parsed.baseUrl || ''),
+        apiKey: String(parsed.apiKey || ''),
+        model: String(parsed.model || ''),
+      };
+    }
+  } catch {
+    /* ignore corrupted settings */
+  }
+  return { baseUrl: '', apiKey: '', model: '' };
+}
+
+export function saveAiSettings(settings: AiSettings): void {
+  localStorage.setItem(AI_KEY, JSON.stringify(settings));
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function parseError(resp: Response): Promise<string> {
+  try {
+    const data = await resp.json();
+    if (typeof data?.detail === 'string') return data.detail;
+    if (Array.isArray(data?.detail)) {
+      return data.detail.map((d: { msg?: string }) => d.msg || '参数错误').join('；');
+    }
+    return `请求失败（${resp.status}）`;
+  } catch {
+    return `请求失败（${resp.status}）`;
+  }
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const resp = await fetch(path, { ...init, headers });
+  if (resp.status === 401) {
+    window.dispatchEvent(new CustomEvent('cloudcode:unauthorized'));
+    throw new ApiError(await parseError(resp), 401);
+  }
+  if (!resp.ok) throw new ApiError(await parseError(resp), resp.status);
+  if (resp.status === 204) return undefined as T;
+  return (await resp.json()) as T;
+}
+
+// ---------- system ----------
+export const systemStatus = () => apiFetch<SystemStatus>('/api/v1/system/status');
+
+// ---------- auth ----------
+export type AuthPayload = { token: string; user: User };
+
+export const login = (email: string, password: string) =>
+  apiFetch<AuthPayload>('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+
+export const register = (email: string, password: string, name: string) =>
+  apiFetch<AuthPayload>('/api/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ email, password, name }),
+  });
+
+export const fetchMe = () => apiFetch<User>('/api/v1/auth/me');
+
+// ---------- workspaces ----------
+export const listWorkspaces = () => apiFetch<Workspace[]>('/api/v1/workspaces');
+
+export const createWorkspace = (name: string, template: string) =>
+  apiFetch<Workspace>('/api/v1/workspaces', {
+    method: 'POST',
+    body: JSON.stringify({ name, template, mode: 'cloud' }),
+  });
+
+export const deleteWorkspace = (id: string) =>
+  apiFetch<{ ok: boolean }>(`/api/v1/workspaces/${id}`, { method: 'DELETE' });
+
+// ---------- files ----------
+export const getTree = (wsId: string) =>
+  apiFetch<{ entries: TreeNode[] }>(`/api/v1/workspaces/${wsId}/files/tree`);
+
+export const readFile = (wsId: string, path: string) =>
+  apiFetch<{ path: string; content: string }>(
+    `/api/v1/workspaces/${wsId}/files/content?path=${encodeURIComponent(path)}`,
+  );
+
+export const saveFile = (wsId: string, path: string, content: string) =>
+  apiFetch<{ path: string; size: number }>(`/api/v1/workspaces/${wsId}/files/content`, {
+    method: 'PUT',
+    body: JSON.stringify({ path, content }),
+  });
+
+export const createEntry = (wsId: string, path: string, isDir: boolean) =>
+  apiFetch<{ path: string; is_dir: boolean }>(`/api/v1/workspaces/${wsId}/files/create`, {
+    method: 'POST',
+    body: JSON.stringify({ path, is_dir: isDir }),
+  });
+
+export const renameEntry = (wsId: string, path: string, newName: string) =>
+  apiFetch<{ path: string }>(`/api/v1/workspaces/${wsId}/files/rename`, {
+    method: 'POST',
+    body: JSON.stringify({ path, new_name: newName }),
+  });
+
+export const deleteEntry = (wsId: string, path: string) =>
+  apiFetch<{ ok: boolean }>(
+    `/api/v1/workspaces/${wsId}/files?path=${encodeURIComponent(path)}`,
+    { method: 'DELETE' },
+  );
+
+export const uploadFiles = (wsId: string, files: File[], dir: string) => {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f, f.name));
+  form.append('dir', dir);
+  return apiFetch<{ saved: string[] }>(`/api/v1/workspaces/${wsId}/files/upload`, {
+    method: 'POST',
+    body: form,
+  });
+};
+
+export async function downloadEntry(wsId: string, path: string): Promise<void> {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const resp = await fetch(
+    `/api/v1/workspaces/${wsId}/files/download?path=${encodeURIComponent(path)}`,
+    { headers },
+  );
+  if (!resp.ok) throw new ApiError(await parseError(resp), resp.status);
+  const blob = await resp.blob();
+  const disposition = resp.headers.get('Content-Disposition') || '';
+  let filename = path.split('/').pop() || 'download';
+  if (disposition.includes('filename*=UTF-8')) {
+    try {
+      const encoded = disposition.split("filename*=UTF-8''")[1].trim();
+      filename = decodeURIComponent(encoded);
+    } catch {
+      /* keep fallback */
+    }
+  } else if (path.includes('/') || !filename.includes('.')) {
+    filename = `${filename || 'workspace'}.zip`;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+// ---------- AI SSE ----------
+export type StreamEvent =
+  | { type: 'meta'; conversation_id: string; mode: string; model: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done' }
+  | { type: 'error'; message: string };
+
+export async function streamChat(
+  payload: {
+    workspace_id: string;
+    message: string;
+    conversation_id?: string | null;
+    context_path?: string | null;
+    context_content?: string | null;
+  },
+  aiSettings: AiSettings,
+  onEvent: (evt: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  // BYOK：只随请求头透传，后端不落库
+  if (aiSettings.apiKey.trim()) headers['X-AI-Api-Key'] = aiSettings.apiKey.trim();
+  if (aiSettings.baseUrl.trim()) headers['X-AI-Base-Url'] = aiSettings.baseUrl.trim();
+  if (aiSettings.model.trim()) headers['X-AI-Model'] = aiSettings.model.trim();
+
+  const resp = await fetch('/api/v1/ai/chat', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (resp.status === 401) {
+    window.dispatchEvent(new CustomEvent('cloudcode:unauthorized'));
+    throw new Error('登录已过期');
+  }
+  if (!resp.ok || !resp.body) {
+    throw new Error(await parseError(resp));
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      const line = part
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim())
+        .join('');
+      if (!line) continue;
+      try {
+        onEvent(JSON.parse(line) as StreamEvent);
+      } catch {
+        /* skip malformed event */
+      }
+    }
+  }
+}

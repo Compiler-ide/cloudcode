@@ -1,0 +1,31 @@
+# --- Python / uv ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Node / Vite ---
+node_modules/
+dist/
+# 例外：v0.0.1 MVP 将 Web 构建产物随仓库交付，保证 clone 后单端口即可预览
+!01_客户端多端/01_web/dist/
+.vite/
+*.tsbuildinfo
+
+# --- Secrets & runtime data ---
+.env
+.env.*
+!.env.example
+!.env.prod.example
+data/
+*.log
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
