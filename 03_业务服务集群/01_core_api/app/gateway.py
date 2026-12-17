@@ -15,6 +15,8 @@ RULES: list[tuple[str, str, int, int]] = [
     ("/api/v1/auth/login", "POST", 30, 60),
     ("/api/v1/auth/register", "POST", 20, 60),
     ("/api/v1/ai/chat", "POST", 30, 60),
+    ("/api/v1/ai/test", "POST", 20, 60),
+    ("/api/v1/ai/models", "GET", 30, 60),
 ]
 
 
@@ -33,7 +35,7 @@ def register_gateway(app: FastAPI) -> None:
         for rule_path, rule_method, limit, window in RULES:
             if path == rule_path and request.method == rule_method:
                 client_ip = request.client.host if request.client else "unknown"
-                if path == "/api/v1/ai/chat":
+                if path.startswith("/api/v1/ai/"):
                     auth = request.headers.get("authorization", "")
                     subject = hashlib.sha1(auth.encode()).hexdigest()[:16] if auth else client_ip
                 else:

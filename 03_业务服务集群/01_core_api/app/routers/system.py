@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from ..config import APP_VERSION, settings
+from ..services.ai_providers import detect_provider
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
@@ -28,6 +29,7 @@ async def system_status(request: Request) -> dict:
         "sandbox": sandbox.describe(),
         "ai": {
             "mode": "live" if settings.ai_configured else "demo",
+            "provider": detect_provider(settings.ai_base_url),
             "model": settings.ai_model,
             "base_url": settings.ai_base_url,
             "byok": True,

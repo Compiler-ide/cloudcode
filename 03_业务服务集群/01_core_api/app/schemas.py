@@ -57,3 +57,8 @@ class ChatRequest(BaseModel):
     context_path: str | None = None
     context_content: str | None = None
     context_selection: str | None = None
+
+
+class AiTestRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=120)
+    nonce: str | None = Field(default=None, max_length=40)

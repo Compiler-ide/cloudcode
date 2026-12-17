@@ -42,7 +42,7 @@ cd 01_客户端多端/01_web && npm install && npx tsc --noEmit && npm run build
 
 ## 4. 当前任务状态
 
-- v0.0.1 MVP 已完成并提交（见 `CHANGELOG.md`）。
+- v0.0.1 MVP 已完成；v0.0.2 增加 AI 多服务商预设（DeepSeek/千问/OpenRouter/OpenCodeGo/自定义）+ `/ai/models`、`/ai/test`，并部署到阿里云 us-east-1 ECS（`ide.nanyuai.top`）。见 `CHANGELOG.md` 与 `04_接口契约/04_AI服务商与BYOK_v0.0.2.md`。
 - 下一步（v0.0.2）：Agent 工具调用——实现清单见 `06_开发框架/03_任务分解与路线图.md` 第 3 节；设计见 `04_AI能力层/02_agent_runtime/02_Agent编排设计.md`。
 - 已知偏差：见 `11_可观测与运维/04_runbook/01_运维手册.md` 第 5 节。
 

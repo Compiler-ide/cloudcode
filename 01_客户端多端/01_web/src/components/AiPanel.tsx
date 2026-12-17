@@ -284,7 +284,7 @@ export default function AiPanel({
             </span>
             <h4>有什么可以帮你？</h4>
             <p>
-              我会自动读取当前打开的文件作为上下文。v0.0.1 仅支持对话建议；Agent
+              我会自动读取当前打开的文件作为上下文。当前版本仅支持对话建议；Agent
               自动改文件与执行命令将在 v0.0.2 提供（带人工确认）。
             </p>
             <div className="ai-suggestions">

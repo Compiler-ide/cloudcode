@@ -750,7 +750,7 @@ export default function IdeScreen({
                     <b>AI 模式</b>
                     <span>
                       {status?.ai.mode === 'live' || aiSettings.apiKey.trim()
-                        ? '已配置模型'
+                        ? `已配置模型${(aiSettings.model || status?.ai.model || '').trim() ? ` · ${(aiSettings.model || status?.ai.model || '').trim()}` : ''}`
                         : '演示回复（可在 AI 设置中填 Key）'}
                     </span>
                   </div>

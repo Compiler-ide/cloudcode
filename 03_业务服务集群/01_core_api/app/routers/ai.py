@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncGenerator
 
 import httpx
@@ -16,7 +17,8 @@ from ..config import settings
 from ..db import SessionLocal, get_session
 from ..deps import get_current_user
 from ..models import AuditLog, Conversation, Message, User, Workspace
-from ..schemas import ChatRequest
+from ..schemas import AiTestRequest, ChatRequest
+from ..services.ai_providers import detect_provider, provider_presets, upstream_headers
 
 logger = logging.getLogger("cloudcode.ai")
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
@@ -91,10 +93,10 @@ def _demo_reply(payload: ChatRequest, workspace: Workspace) -> str:
 
 
 async def _stream_upstream(
-    base_url: str, api_key: str, model: str, messages: list[dict]
+    base_url: str, api_key: str, model: str, messages: list[dict], session_id: str | None = None
 ) -> AsyncGenerator[str, None]:
     url = base_url.rstrip("/") + "/chat/completions"
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    headers = upstream_headers(base_url, api_key, session_id=session_id)
     body = {"model": model, "messages": messages, "stream": True, "temperature": 0.2}
     timeout = httpx.Timeout(connect=10.0, read=120.0, write=20.0, pool=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -173,9 +175,10 @@ async def chat(
     history = list(history)[-12:]
 
     api_key = (request.headers.get("x-ai-api-key") or "").strip() or settings.ai_api_key.strip()
-    base_url = (request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url
+    base_url = ((request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url).strip().rstrip("/")
     model = (request.headers.get("x-ai-model") or "").strip() or settings.ai_model
     mode = "live" if api_key else "demo"
+    provider = detect_provider(base_url)
 
     system_parts = [SYSTEM_PROMPT, f"当前工作区：{workspace.name}（模板：{workspace.template}）"]
     if payload.context_path:
@@ -200,6 +203,7 @@ async def chat(
                 "conversation_id": conv_id,
                 "mode": mode,
                 "model": model if mode == "live" else "cloudcode-demo",
+                "provider": provider if mode == "live" else "demo",
             }
         )
         chunks: list[str] = []
@@ -212,7 +216,9 @@ async def chat(
                     yield _sse({"type": "delta", "text": piece})
                     await asyncio.sleep(0.012)
             else:
-                async for piece in _stream_upstream(base_url, api_key, model, llm_messages):
+                async for piece in _stream_upstream(
+                    base_url, api_key, model, llm_messages, session_id=f"chat-{conv_id}"
+                ):
                     chunks.append(piece)
                     yield _sse({"type": "delta", "text": piece})
             full = "".join(chunks).strip()
@@ -285,3 +291,130 @@ async def list_messages(
         for m in rows
         if m.role in ("user", "assistant")
     ]
+
+
+# ---------------- Provider presets / connectivity helpers ----------------
+
+
+def _resolve_upstream(request: Request) -> tuple[str, str, str]:
+    """Resolve BYOK headers (priority) > server settings. Never logs the key."""
+    api_key = (request.headers.get("x-ai-api-key") or "").strip() or settings.ai_api_key.strip()
+    base_url = (
+        (request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url
+    ).strip().rstrip("/")
+    model = (request.headers.get("x-ai-model") or "").strip() or settings.ai_model.strip()
+    return base_url, api_key, model
+
+
+@router.get("/providers")
+async def list_providers() -> list[dict]:
+    """Built-in presets for the AI settings dialog (metadata only)."""
+    return provider_presets()
+
+
+@router.get("/models")
+async def list_upstream_models(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict:
+    base_url, api_key, _ = _resolve_upstream(request)
+    if not base_url:
+        raise HTTPException(status_code=400, detail="请先填写 Base URL")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="未配置模型 API Key")
+    headers = upstream_headers(
+        base_url, api_key, session_id=f"models-{user.id[:12]}", accept="application/json", json_body=False
+    )
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
+        ) as client:
+            resp = await client.get(base_url + "/models", headers=headers)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=f"获取模型列表失败：{type(exc).__name__}（请检查 Base URL 与网络）",
+        ) from exc
+    if resp.status_code >= 400:
+        body = resp.text.replace(api_key, "***")[:200]
+        raise HTTPException(status_code=502, detail=f"上游返回 {resp.status_code}：{body}")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="上游返回的不是合法 JSON") from exc
+    ids = sorted(
+        {
+            str(item.get("id"))
+            for item in (payload.get("data") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+    )
+    provider = detect_provider(base_url)
+    return {
+        "provider": provider,
+        "base_url": base_url,
+        "count": len(ids),
+        "models": ids[:400],
+    }
+
+
+@router.post("/test")
+async def test_upstream(
+    payload: AiTestRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Minimal non-stream chat request to verify Base URL / Key / model."""
+    base_url, api_key, model = _resolve_upstream(request)
+    model = (payload.model or model or "").strip()
+    if not base_url:
+        raise HTTPException(status_code=400, detail="请先填写 Base URL")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="未配置模型 API Key：请在设置中填写（仅存本机浏览器），或在服务端配置 AI_API_KEY",
+        )
+    if not model:
+        raise HTTPException(status_code=400, detail="请填写模型名称")
+    provider = detect_provider(base_url)
+    headers = upstream_headers(
+        base_url, api_key, session_id=f"test-{user.id[:10]}-{payload.nonce or 'p'}"
+    )
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with the single word: OK"}],
+        "temperature": 0,
+        "max_tokens": 128,
+        "stream": False,
+    }
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=10.0, read=45.0, write=15.0, pool=10.0)
+        ) as client:
+            resp = await client.post(base_url + "/chat/completions", headers=headers, json=body)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=f"连接失败：{type(exc).__name__}（请检查 Base URL、网络或代理）",
+        ) from exc
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    if resp.status_code >= 400:
+        body_text = resp.text.replace(api_key, "***")[:240]
+        raise HTTPException(status_code=502, detail=f"上游返回 {resp.status_code}：{body_text}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="上游返回的不是合法 JSON（Base URL 是否正确？）") from exc
+    choice = (data.get("choices") or [{}])[0] or {}
+    message = choice.get("message") or {}
+    reply = (message.get("content") or message.get("reasoning_content") or "").strip()
+    logger.info("ai test ok provider=%s model=%s latency_ms=%s", provider, model, latency_ms)
+    return {
+        "ok": True,
+        "provider": provider,
+        "base_url": base_url,
+        "model": data.get("model") or model,
+        "latency_ms": latency_ms,
+        "reply": reply[:160],
+    }

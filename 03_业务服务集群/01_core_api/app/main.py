@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CloudCode API",
     version=APP_VERSION,
-    description="CloudCode v0.0.1 核心 API：认证、工作区、文件、终端 WS、AI SSE",
+    description="CloudCode v0.0.2 核心 API：认证、工作区、文件、终端 WS、AI SSE",
     docs_url="/api/docs",
     redoc_url=None,
     openapi_url="/api/openapi.json",

@@ -1,5 +1,8 @@
 import type {
+  AiModelsResult,
+  AiProvider,
   AiSettings,
+  AiTestResult,
   SystemStatus,
   TreeNode,
   User,
@@ -26,6 +29,7 @@ export function loadAiSettings(): AiSettings {
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
+        provider: String(parsed.provider || ''),
         baseUrl: String(parsed.baseUrl || ''),
         apiKey: String(parsed.apiKey || ''),
         model: String(parsed.model || ''),
@@ -34,7 +38,7 @@ export function loadAiSettings(): AiSettings {
   } catch {
     /* ignore corrupted settings */
   }
-  return { baseUrl: '', apiKey: '', model: '' };
+  return { provider: '', baseUrl: '', apiKey: '', model: '' };
 }
 
 export function saveAiSettings(settings: AiSettings): void {
@@ -186,9 +190,34 @@ export async function downloadEntry(wsId: string, path: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+// ---------- AI providers / diagnostics ----------
+export const getAiProviders = () => apiFetch<AiProvider[]>('/api/v1/ai/providers');
+
+function byokHeaders(settings: AiSettings): Record<string, string> {
+  const headers: Record<string, string> = {};
+  // BYOK：只随请求头透传，后端不落库
+  if (settings.apiKey.trim()) headers['X-AI-Api-Key'] = settings.apiKey.trim();
+  if (settings.baseUrl.trim()) headers['X-AI-Base-Url'] = settings.baseUrl.trim();
+  if (settings.model.trim()) headers['X-AI-Model'] = settings.model.trim();
+  return headers;
+}
+
+export const getAiModels = (settings: AiSettings) =>
+  apiFetch<AiModelsResult>('/api/v1/ai/models', { headers: byokHeaders(settings) });
+
+export const testAiConnection = (settings: AiSettings) =>
+  apiFetch<AiTestResult>('/api/v1/ai/test', {
+    method: 'POST',
+    headers: byokHeaders(settings),
+    body: JSON.stringify({
+      model: settings.model.trim() || undefined,
+      nonce: Math.random().toString(36).slice(2, 10),
+    }),
+  });
+
 // ---------- AI SSE ----------
 export type StreamEvent =
-  | { type: 'meta'; conversation_id: string; mode: string; model: string }
+  | { type: 'meta'; conversation_id: string; mode: string; model: string; provider?: string }
   | { type: 'delta'; text: string }
   | { type: 'done' }
   | { type: 'error'; message: string };
@@ -208,10 +237,7 @@ export async function streamChat(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  // BYOK：只随请求头透传，后端不落库
-  if (aiSettings.apiKey.trim()) headers['X-AI-Api-Key'] = aiSettings.apiKey.trim();
-  if (aiSettings.baseUrl.trim()) headers['X-AI-Base-Url'] = aiSettings.baseUrl.trim();
-  if (aiSettings.model.trim()) headers['X-AI-Model'] = aiSettings.model.trim();
+  Object.assign(headers, byokHeaders(aiSettings));
 
   const resp = await fetch('/api/v1/ai/chat', {
     method: 'POST',

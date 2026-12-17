@@ -2,7 +2,7 @@
 
 在浏览器里打开一个类 VS Code 的云端 IDE：Monaco 编辑器 + xterm.js 终端 + 文件管理 + 体积图上传/导出 + AI 编程副驾驶（OpenAI-compatible，支持 BYOK）。后端 FastAPI 模块化单体，生产可切 PostgreSQL + Redis + Docker 沙箱，本地无这些依赖时自动降级为 SQLite + 进程内缓存 + 本地进程沙箱。
 
-- 版本：`VERSION` = `0.0.1`（预览版 · 第一版 MVP）
+- 版本：`VERSION` = `0.0.2`（预览版 · AI 多服务商接入 + 阿里云部署）
 - 分支：`main`（不随意拉分支）
 - 后端：Python 3.13 / uv / FastAPI
 - 前端：React 18 / TypeScript / Vite 6 / Monaco / xterm.js
@@ -46,7 +46,7 @@ uv run python -m pytest      # tests/test_api.py 3 passed
 | 文件 | 树视图、新建文件/文件夹、重命名、删除、下载、拖拽上传（整窗遮罩，≤10MB/文件）、工作区/目录 ZIP 导出（RFC 5987 中文名） |
 | 终端 | WebSocket + xterm.js，流式输出、`cd` 会话、`clear`、超时 60s、输出上限 160KB、`ping/pong`、断线 2s 重连 |
 | 运行按钮 | `.py`→python、`.js`→node、`.c`→gcc 编译并运行、`.sh`→bash；HTML 提示起本地静态服务 |
-| AI 副驾驶 | SSE 流式对话；BYOK 设置（Base URL/API Key/Model，仅存浏览器 localStorage）；无 Key 走本地"演示模式"；停止生成；会话/消息持久化；上下文携带当前文件与选区；Markdown 渲染（代码块/标题/列表/粗体/行内代码） |
+| AI 副驾驶 | SSE 流式对话；服务商预设（自定义 OpenAI 兼容 / DeepSeek / 通义千问 / OpenRouter / OpenCode Go）+ 一键获取模型列表 + 测试连接；BYOK 仅存浏览器 localStorage；无 Key 走本地"演示模式"；停止生成；会话/消息持久化；上下文携带当前文件与选区；Markdown 渲染 |
 | 平台 | TraceID、访问日志、安全响应头、限流（登录 30/分、注册 20/分、AI 30/分按令牌）、审计日志（工作区/文件/AI） |
 | 降级与可观测 | `/api/v1/system/status` 暴露 DB/Cache/Sandbox/AI 实际模式；UI 登录页、仪表盘、状态栏、终端条显式标注降级；OpenAPI `/api/docs` |
 
@@ -96,6 +96,7 @@ data/                本地运行数据（SQLite、worktrees），已 gitignore
 | 开发框架（分层/协作/路线） | `00_产品与架构设计/06_开发框架/` |
 | Agent 决策树与编排 | `04_AI能力层/02_agent_runtime/` |
 | 数据库流程决策树 | `06_存储层/01_postgres/01_数据库流程决策树.md` |
+| AI 服务商与 BYOK（v0.0.2） | `00_产品与架构设计/04_接口契约/04_AI服务商与BYOK_v0.0.2.md` |
 | 测试计划与报告 | `08_测试与质量/01_测试计划与报告.md` |
 | 部署手册 / 运维手册 | `10_部署上架/01_ecs/01_部署手册.md`、`11_可观测与运维/04_runbook/01_运维手册.md` |
 | Agent 交接入口 | `AGENTS.md`、`CHANGELOG.md` |
@@ -111,7 +112,7 @@ data/                本地运行数据（SQLite、worktrees），已 gitignore
 | `REDIS_URL` | 空→内存缓存 | 生产 `redis://redis:6379/0` |
 | `JWT_SECRET` | 开发默认值 | 生产必须替换为 ≥32 字节随机串 |
 | `SEED_DEMO` | `true` | 生产 `false` |
-| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | DeepSeek 兼容默认 | Key 留空=演示模式；UI 内 BYOK 优先 |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | DeepSeek 兼容默认 | Key 留空=演示模式；界面 BYOK 优先；预设含 DeepSeek/千问/OpenRouter/OpenCodeGo（见 `04_接口契约/04_AI服务商与BYOK_v0.0.2.md`） |
 | `SANDBOX_PROVIDER` | `auto` | `auto|docker|local` |
 | `SANDBOX_IMAGE` | `cloudcode-sandbox:latest` | 沙箱镜像 |
 | `FRONTEND_DIST` | 空→仓库内 `dist` | 容器内指向 `/app/frontend_dist` |

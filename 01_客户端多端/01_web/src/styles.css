@@ -2591,3 +2591,85 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ---- AI settings modal: provider presets & connection test ---- */
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+.provider-chip {
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.provider-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-0);
+  background: var(--bg-hover);
+}
+.provider-chip.active {
+  border-color: var(--accent);
+  background: rgba(91, 157, 255, 0.14);
+  color: var(--text-0);
+  box-shadow: 0 0 0 1px rgba(91, 157, 255, 0.35) inset;
+}
+.provider-note {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.ai-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-model-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+.ai-model-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ai-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+}
+.ai-test-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.ai-test-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-test-result.ok {
+  color: var(--green);
+}
+.ai-test-result.err {
+  color: var(--red);
+}
+.ai-test-result.info {
+  color: var(--text-1);
+}

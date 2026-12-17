@@ -31,7 +31,7 @@ def test_health_and_status() -> None:
     assert client.get("/api/v1/health").json()["status"] == "ok"
     with client:
         status = client.get("/api/v1/system/status").json()
-    assert status["version"] == "0.0.1"
+    assert status["version"] == "0.0.2"
     assert status["database"]["engine"] == "sqlite"
     assert status["sandbox"]["provider"] == "local-process"
     assert status["ai"]["mode"] == "demo"
@@ -177,3 +177,30 @@ def test_register_and_guard() -> None:
             json={"email": "newuser@example.com", "password": "secret123"},
         )
         assert dup.status_code == 409
+
+
+def test_ai_providers_and_validation() -> None:
+    with client:
+        providers = client.get("/api/v1/ai/providers")
+        assert providers.status_code == 200
+        ids = {p["id"] for p in providers.json()}
+        assert {"custom", "deepseek", "qwen", "openrouter", "opencodego"} <= ids
+        by_id = {p["id"]: p for p in providers.json()}
+        assert by_id["deepseek"]["base_url"] == "https://api.deepseek.com/v1"
+        assert by_id["qwen"]["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        assert by_id["openrouter"]["base_url"] == "https://openrouter.ai/api/v1"
+        assert by_id["opencodego"]["base_url"] == "https://opencode.ai/inference/go/openai/v1"
+
+        token = _demo_token()
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 无 Key 时 /ai/test 与 /ai/models 返回可读中文错误（不发起上游请求）
+        test_resp = client.post("/api/v1/ai/test", headers=headers, json={})
+        assert test_resp.status_code == 400
+        assert "API Key" in test_resp.json()["detail"]
+        models_resp = client.get("/api/v1/ai/models", headers=headers)
+        assert models_resp.status_code == 400
+
+        # 未登录不可用
+        assert client.get("/api/v1/ai/models").status_code == 401
+        assert client.post("/api/v1/ai/test", json={}).status_code == 401

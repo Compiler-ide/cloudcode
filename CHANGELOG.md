@@ -2,6 +2,23 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.2] — 2026-12-17 — AI 多服务商接入 + 阿里云部署
+
+### 新增
+- **AI 服务商预设与诊断**
+  - 后端 `app/services/ai_providers.py`：内置 自定义 / DeepSeek / 通义千问（DashScope 兼容）/ OpenRouter / OpenCode Go 预设；`upstream_headers()` 统一附加 `User-Agent: CloudCode`，对 `opencode.ai` 自动附带 `x-opencode-session` 会话头（OpenCode Go 必需），对 OpenRouter 附带 `X-Title`
+  - 新端点：`GET /api/v1/ai/providers`、`GET /api/v1/ai/models`（上游模型清单）、`POST /api/v1/ai/test`（最小非流式连通性测试）；`/ai/chat` SSE `meta` 与 `/system/status.ai` 增加 `provider`
+  - 限流新增：`/ai/test` 20 次/分、`/ai/models` 30 次/分（按登录令牌计数）
+  - 前端「AI 设置」弹窗重做：服务商预设卡片、Base URL/模型自动填充、获取模型列表（datalist）、测试连接（成功/失败反馈）、状态栏展示当前模型
+  - 实测 OpenCode Go（`oc_sk_` Key）：模型列表 37 个；`/ai/test` 成功 `reply=OK`（≈2.4s）；`/ai/chat` SSE live 回复正常
+- **文档**：`00_产品与架构设计/04_接口契约/04_AI服务商与BYOK_v0.0.2.md`
+- **部署**：阿里云美国（us-east-1）ECS 部署 CloudCode（见部署手册新增章节）；云解析 DNS 增加 `ide.nanyuai.top`
+
+### 验证
+- 后端 `pytest` → 5 passed（新增服务商预设、缺少 Key 校验、上游头构造测试）
+- 前端 `tsc --noEmit` 0 error；`vite build` 成功
+- 无头 Chrome E2E：服务商切换 / 37 模型列表 / 连接成功提示 / live SSE 对话，console 0 错误
+
 ## [v0.0.1] — 2025-06-01 — 第一版 MVP（预览版）
 
 ### 新增

@@ -332,7 +332,7 @@ export default function AuthScreen({ onAuth }: { onAuth: (p: AuthPayload) => voi
         </section>
       </div>
 
-      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v0.0.1 预览版</div>
+      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v0.0.2 预览版</div>
     </div>
   );
 }

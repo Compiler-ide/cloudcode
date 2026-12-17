@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parents[1]
-APP_VERSION = "0.0.1"
+APP_VERSION = "0.0.2"
 
 
 class Settings(BaseSettings):

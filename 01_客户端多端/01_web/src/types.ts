@@ -38,6 +38,7 @@ export type SystemStatus = {
   };
   ai: {
     mode: 'live' | 'demo' | string;
+    provider?: string;
     model: string;
     base_url: string;
     byok: boolean;
@@ -65,9 +66,37 @@ export type AiMessage = {
 };
 
 export type AiSettings = {
+  provider?: string;
   baseUrl: string;
   apiKey: string;
   model: string;
+};
+
+export type AiProvider = {
+  id: string;
+  label: string;
+  short?: string;
+  base_url: string;
+  default_model: string;
+  models: string[];
+  doc_url?: string;
+  note?: string;
+};
+
+export type AiModelsResult = {
+  provider: string;
+  base_url: string;
+  count: number;
+  models: string[];
+};
+
+export type AiTestResult = {
+  ok: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  latency_ms: number;
+  reply: string;
 };
 
 export type ToastItem = {
