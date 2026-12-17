@@ -6,8 +6,9 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-REPO_ROOT = BACKEND_DIR.parents[1]
-APP_VERSION = "0.0.2"
+# 仓库布局：<repo>/03_业务服务集群/01_core_api/app；容器布局：/app/app（无二级父目录）
+REPO_ROOT = BACKEND_DIR.parents[1] if len(BACKEND_DIR.parents) > 1 else BACKEND_DIR
+APP_VERSION = "0.0.3"
 
 
 class Settings(BaseSettings):

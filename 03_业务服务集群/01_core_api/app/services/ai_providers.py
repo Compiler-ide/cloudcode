@@ -8,7 +8,7 @@ from __future__ import annotations
 from urllib.parse import urlparse
 from uuid import uuid4
 
-USER_AGENT = "CloudCode/0.0.2"
+USER_AGENT = "CloudCode/0.0.3"
 
 # id, label, base_url, default_model, suggested models, notes
 PRESETS: list[dict] = [

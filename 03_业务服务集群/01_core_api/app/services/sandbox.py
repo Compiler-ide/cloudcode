@@ -263,7 +263,8 @@ class DockerSandbox:
             except Exception as exc:  # pragma: no cover
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", str(exc)))
 
-        threading_future = asyncio.to_thread(worker)
+        # 先在后台线程中启动 exec 流，再进入事件循环读取队列
+        worker_task = asyncio.create_task(asyncio.to_thread(worker))
         sent = 0
         code = 1
         deadline = asyncio.get_running_loop().time() + COMMAND_TIMEOUT_SECONDS
@@ -288,7 +289,18 @@ class DockerSandbox:
         except asyncio.TimeoutError:
             await emit(f"\r\n[命令超时，上限 {COMMAND_TIMEOUT_SECONDS}s]\r\n")
             code = 124
-        await threading_future
+        if code == 124:
+            # 线程无法强制取消：让其自行结束，异常由回调回收
+            worker_task.add_done_callback(
+                lambda t: None
+                if t.cancelled() or t.exception() is None
+                else logger.debug("exec worker 结束后异常: %s", t.exception())
+            )
+        else:
+            try:
+                await asyncio.wait_for(worker_task, timeout=5)
+            except Exception:
+                worker_task.cancel()
         return code, cwd
 
 

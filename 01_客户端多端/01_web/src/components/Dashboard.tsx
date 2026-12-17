@@ -270,7 +270,7 @@ export default function Dashboard({
             <Code2 size={18} />
           </span>
           <span className="brand-name">CloudCode</span>
-          <span className="brand-tag">v{status?.version || '0.0.1'} 预览版</span>
+          <span className="brand-tag">v{status?.version || '0.0.3'} 预览版</span>
         </div>
         <div className="topbar-right">
           <span className={`env-pill ${status?.sandbox.fallback ? 'warn' : 'ok'}`}>
@@ -412,7 +412,7 @@ export default function Dashboard({
         )}
 
         <footer className="dash-foot">
-          <span>CloudCode v{status?.version || '0.0.1'} · Preview</span>
+          <span>CloudCode v{status?.version || '0.0.3'} · Preview</span>
           <span>高效 · 快速 · 完善 · 复用优先</span>
         </footer>
       </main>

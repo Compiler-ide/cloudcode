@@ -12,6 +12,8 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    mem_limit: 384m
     environment:
       POSTGRES_DB: cloudcode
       POSTGRES_USER: cloudcode
@@ -29,7 +31,8 @@ services:
   redis:
     image: redis:7.2-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 128m
     volumes:
       - redis_data:/data
     healthcheck:
@@ -41,9 +44,13 @@ services:
 
   backend:
     build:
-      context: ../../..
+      context: ../..
       dockerfile: 09_工程化与CI_CD/01_docker/backend.Dockerfile
     restart: unless-stopped
+    mem_limit: 640m
+    group_add:
+      # 后端通过 /var/run/docker.sock 启动工作区沙箱容器；填宿主机 docker 组 GID
+      - "${DOCKER_GID:-999}"
     depends_on:
       postgres:
         condition: service_healthy

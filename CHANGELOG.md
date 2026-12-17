@@ -2,6 +2,22 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.3] — 2026-12-17 — Docker 沙箱终端修复 + 线上部署
+
+### 修复
+- `DockerSandbox.exec_line`：`asyncio.to_thread(worker)` 之前只保存协程未调度，导致生产环境命令在 60s 超时后才真正执行且输出丢失；现改为 `asyncio.create_task(asyncio.to_thread(worker))` 在读取队列前启动后台线程，超时路径回调回收线程，正常路径 5s 内等待收尾
+- `config.py`：`REPO_ROOT` 在容器布局（`/app/app`，父目录不足两级）下触发 `IndexError`，改为降级取 `BACKEND_DIR`
+- 前端版本占位默认值统一为动态状态值（回退 `0.0.3`）
+
+### 测试
+- 新增 `tests/test_sandbox_docker.py`：假 docker 客户端验证 exec_line 立即流式输出 stdout/stderr 且 `cd` 不触达 Docker
+- 后端 `pytest` → 7 passed
+
+### 部署
+- 阿里云 us-east-1 ECS（`8.221.110.22` / `i-0xi75dgk8dc1scxuwx7x`）Docker Compose：PostgreSQL 16 + Redis 7.2 + backend + sandbox 镜像（2C/2G/256PIDs）
+- 域名 `ide.nanyuai.top` A → `8.221.110.22`（阿里云云解析，TTL 600），Let's Encrypt 证书自动签发，Nginx HTTPS 反代（SSE/WS 独立超时）
+- 生产 `.env` 配置 OpenCodeGo 默认模型 `deepseek-v4.1-flash`
+
 ## [v0.0.2] — 2026-12-17 — AI 多服务商接入 + 阿里云部署
 
 ### 新增

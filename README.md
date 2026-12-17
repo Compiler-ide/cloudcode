@@ -2,7 +2,8 @@
 
 在浏览器里打开一个类 VS Code 的云端 IDE：Monaco 编辑器 + xterm.js 终端 + 文件管理 + 体积图上传/导出 + AI 编程副驾驶（OpenAI-compatible，支持 BYOK）。后端 FastAPI 模块化单体，生产可切 PostgreSQL + Redis + Docker 沙箱，本地无这些依赖时自动降级为 SQLite + 进程内缓存 + 本地进程沙箱。
 
-- 版本：`VERSION` = `0.0.2`（预览版 · AI 多服务商接入 + 阿里云部署）
+- 版本：`VERSION` = `0.0.3`（预览版 · Docker 沙箱终端修复 + 线上部署）
+- 线上预览：`https://ide.nanyuai.top`（阿里云 us-east-1，PostgreSQL + Redis + Docker 沙箱 + OpenCode Go，v0.0.3）
 - 分支：`main`（不随意拉分支）
 - 后端：Python 3.13 / uv / FastAPI
 - 前端：React 18 / TypeScript / Vite 6 / Monaco / xterm.js
@@ -98,7 +99,8 @@ data/                本地运行数据（SQLite、worktrees），已 gitignore
 | 数据库流程决策树 | `06_存储层/01_postgres/01_数据库流程决策树.md` |
 | AI 服务商与 BYOK（v0.0.2） | `00_产品与架构设计/04_接口契约/04_AI服务商与BYOK_v0.0.2.md` |
 | 测试计划与报告 | `08_测试与质量/01_测试计划与报告.md` |
-| 部署手册 / 运维手册 | `10_部署上架/01_ecs/01_部署手册.md`、`11_可观测与运维/04_runbook/01_运维手册.md` |
+| 部署手册 / 运维手册 / 线上记录 | `10_部署上架/01_ecs/01_部署手册.md`、`01_ecs/02_线上部署记录_ide.nanyuai.top.md`、`11_可观测与运维/04_runbook/01_运维手册.md` |
+| 线上验证报告（v0.0.3） | `08_测试与质量/02_线上验证报告_v0.0.3.md` |
 | Agent 交接入口 | `AGENTS.md`、`CHANGELOG.md` |
 
 ## 环境变量

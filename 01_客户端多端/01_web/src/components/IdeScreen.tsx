@@ -868,7 +868,7 @@ export default function IdeScreen({
             </span>
           )}
           <span className="sb-item">UTF-8</span>
-          <span className="sb-item">CloudCode v{status?.version || '0.0.1'}</span>
+          <span className="sb-item">CloudCode v{status?.version || '0.0.3'}</span>
         </div>
       </footer>
 

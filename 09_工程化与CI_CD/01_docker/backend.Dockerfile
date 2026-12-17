@@ -10,8 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# uv 二进制（官方镜像拷贝）
-COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv
+# uv 通过 PyPI 安装（避免构建期依赖 ghcr.io 可达性）
+RUN pip install --no-cache-dir uv==0.13.5
 
 # 依赖先装，利用层缓存
 COPY 03_业务服务集群/01_core_api/pyproject.toml 03_业务服务集群/01_core_api/uv.lock ./

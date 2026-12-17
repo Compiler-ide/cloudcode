@@ -100,7 +100,7 @@ export default function AuthScreen({ onAuth }: { onAuth: (p: AuthPayload) => voi
               <Code2 size={19} />
             </span>
             <span className="brand-name">CloudCode</span>
-            <span className="brand-tag">v{status?.version || '0.0.1'} 预览版</span>
+            <span className="brand-tag">v{status?.version || '0.0.3'} 预览版</span>
           </div>
 
           <div className="hero-copy">
@@ -326,13 +326,13 @@ export default function AuthScreen({ onAuth }: { onAuth: (p: AuthPayload) => voi
           )}
 
           <div className="auth-foot">
-            <span>CloudCode v{status?.version || '0.0.1'} · Preview</span>
+            <span>CloudCode v{status?.version || '0.0.3'} · Preview</span>
             <span>{status?.env === 'production' ? '生产环境' : '本地演示环境'}</span>
           </div>
         </section>
       </div>
 
-      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v0.0.2 预览版</div>
+      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v0.0.3 预览版</div>
     </div>
   );
 }
