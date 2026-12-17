@@ -74,3 +74,30 @@
 | `/api/v1/ai/chat` | POST | 30 次 / 60s | Bearer token 哈希，缺省回退 IP |
 
 超限返回 `429 {"detail":"请求过于频繁，请稍后再试"}`。缓存后端异常时放行（降级安全）。所有响应带 `X-Trace-Id`，访问日志记录方法、路径、状态码、耗时、TraceID。
+
+## 4. Agent 工具调用 SSE 协议（v0.0.4）
+
+- 接口：`POST /api/v1/agent/runs`（启动）与 `POST /api/v1/agent/runs/{run_id}/resume`（人工确认后继续），响应 `text/event-stream`，头同 §2。
+- 请求体（JSON）：
+  - `/runs`：`{workspace_id, message(1..8000), context_path?, context_content?}`
+  - `/resume`：`{approve: boolean, call_id?: string}`（`call_id` 与待确认调用不一致返回 409；不是等待确认状态返回 409）
+- BYOK 头同 §2；未配置 Key 返回 400 `{"detail":"未配置模型 API Key…演示模式不支持 Agent"}`。
+- 事件（`data: <JSON>\n\n`）：
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `meta` | `run_id`, `mode`, `model`, `provider`, `workspace_id` | `/runs` 首个事件 |
+| `run_started` | `run_id` | 图开始 |
+| `tool_proposed` | `call_id`, `tool`, `label`, `risk`, `summary`, `args` | 选中工具 |
+| `approval_required` | `run_id`, `call_id`, `tool`, `label`, `risk`, `summary`, `args`, `preview` | 需人工确认；`preview` 含 `diff` / `diff_truncated` / `command` / `existed` / `bytes` 等 |
+| `resuming` | `run_id`, `approve` | `/resume` 首个事件 |
+| `tool_approved` / `tool_rejected` | `call_id`, `tool`, `summary` | 人工决定 |
+| `tool_started` / `tool_finished` | `call_id`, `tool`, `status`, `summary`, `duration_ms` | 执行生命周期；`tool_finished.status` = `ok` \| `error` |
+| `delta` | `text` | 最终回答（整段） |
+| `done` | `run_id` | 正常结束 |
+| `error` | `message` | 模型/图异常 |
+
+- 流程：`/runs` 流到 `approval_required` 即会挂起等待确认（HTTP 连接结束）；调用 `/resume` 后继续推 `tool_approved → tool_started → tool_finished → … → done`。
+- 状态查询：`GET /api/v1/agent/runs/{run_id}` 返回 `{id, workspace_id, status, model, final, error, pending, tool_runs, messages}`；`GET /api/v1/agent/runs` 返回当前用户最近 20 条。
+- 限流：`/agent/runs` 20 次/分、`/agent/runs/{id}/resume` 60 次/分（Bearer 令牌哈希计数）。
+- 说明：模型调用为多轮（每轮 1 次非流式上游调用），回答文本在结束时一次性以 `delta` 下发；工具步骤通过 `tool_*` 事件实时推送。

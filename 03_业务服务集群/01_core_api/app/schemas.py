@@ -62,3 +62,15 @@ class ChatRequest(BaseModel):
 class AiTestRequest(BaseModel):
     model: str | None = Field(default=None, max_length=120)
     nonce: str | None = Field(default=None, max_length=40)
+
+
+class AgentRunRequest(BaseModel):
+    workspace_id: str
+    message: str = Field(min_length=1, max_length=8000)
+    context_path: str | None = None
+    context_content: str | None = None
+
+
+class AgentResumeRequest(BaseModel):
+    approve: bool
+    call_id: str | None = None

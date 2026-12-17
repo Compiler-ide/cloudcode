@@ -33,7 +33,7 @@ async def system_status(request: Request) -> dict:
             "model": settings.ai_model,
             "base_url": settings.ai_base_url,
             "byok": True,
-            "tool_calling": False,
+            "tool_calling": True,
         },
         "limits": {"max_upload_mb": 10, "max_editable_mb": 2},
         "demo_account": (

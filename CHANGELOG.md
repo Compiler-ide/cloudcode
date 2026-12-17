@@ -2,6 +2,38 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.4] — 2026-12-17 — Agent 工具调用（LangGraph）+ 人工确认
+
+### 新增
+- **Agent 工具调用（后端）**
+  - `app/services/agent/tools.py`：白名单 6 工具（`list_files`/`read_file` 只读自动执行；`write_file`/`create_file`/`delete_file`/`run_command` 需人工确认），风险分级表、Pydantic 参数校验、写前 unified diff / 命令预览（不落盘），路径一律经 `services/files.py:safe_resolve`、命令经 `services/sandbox.py`
+  - `app/services/agent/llm.py`：OpenAI-compatible 非流式上游客户端，解析 `tool_calls`（含模型把 tool_calls 当文本输出的回退解析）
+  - `app/services/agent/graph.py`：LangGraph `StateGraph`（`prepare → think → gate → confirm → exec → finalize`）+ `interrupt()` 人工确认 + `MemorySaver` 检查点；全 `Command` 路由避免恢复重放重复执行；事件经 LangGraph custom stream 去重（`sent_events`）；上限 8 轮 / 连续失败 3 次 / 每轮 6 个工具调用
+  - `app/services/agent/runtime.py`：run 缓冲、`thread_id`、事件队列、运行状态
+  - `app/routers/agent.py` 新端点：`POST /api/v1/agent/runs`（SSE）、`POST /api/v1/agent/runs/{run_id}/resume`（SSE，`approve` 布尔 + `call_id` 校验）、`GET /api/v1/agent/runs/{run_id}`、`GET /api/v1/agent/runs`；未配置 Key 时 400（演示模式不支持 Agent）；审计 `agent.run`
+  - 网关限流：`/agent/runs` 20 次/分、`/agent/runs/{id}/resume` 60 次/分；`/system/status.ai.tool_calling` 置为 `true`
+- **Agent 前端**
+  - `AiPanel.tsx`：Agent/对话模式切换（需已配置模型 Key）、步骤时间线、审批卡片（diff/命令预览 + 允许/拒绝）、确认后续跑、写文件成功后自动刷新文件树
+  - 新增 `AgentCard.tsx`（`AgentSteps`、`ApprovalCard`）与 `.agent-*`/`.approval-*` 样式
+  - `api.ts`：`streamAgentRun` / `streamAgentResume`（fetch + SSE 解析，支持 AbortController）
+- **文档**：新增 `00_产品与架构设计/04_AI能力层/02_Agent编排设计_v0.0.4.md`（图拓扑、工具表、SSE 事件表、状态与恢复、已知限制）
+- **依赖**：后端新增 `langgraph>=1.0`（MIT，已登记技术来源矩阵）
+
+### 安全与一致性
+- 写工具/命令**只在**人工确认后执行；拒绝后不重放同一操作（把拒绝结果注入消息并明确要求模型不要重试）
+- 未知工具不进审批、不执行，直接记为失败回写模型
+- 确认前磁盘不发生任何修改（`tests/test_agent.py::test_write_requires_confirmation_then_applies` 断言）
+
+### 验证
+- 后端 `uv run python -m pytest` → 23 passed（新增 `tests/test_agent.py` 13 项、`tests/test_agent_e2e.py` 3 项）
+- 前端 `npx tsc --noEmit` → 0 error；`vite build` 成功（经本地临时目录构建，规避 NAS `Z:` Vite 路径解析问题）
+- 版本统一：`VERSION=0.0.4`、`APP_VERSION`、`User-Agent: CloudCode/0.0.4`、`pyproject.toml`、`uv.lock`
+
+### 已知限制
+- Resume 缓冲与 checkpointer 为进程内（单实例）；多实例需改 Redis/Postgres
+- 单次只执行模型返回的第一个 `tool_call`；未含 token 计费与文件快照回滚
+- 前端刷新后不恢复历史时间线（可后续用 `GET /agent/runs/{id}`）
+
 ## [v0.0.3] — 2026-12-17 — Docker 沙箱终端修复 + 线上部署
 
 ### 修复

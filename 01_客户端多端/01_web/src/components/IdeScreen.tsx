@@ -825,6 +825,7 @@ export default function IdeScreen({
             serverAiMode={status?.ai.mode || 'demo'}
             serverModel={status?.ai.model || ''}
             onOpenSettings={() => setSettingsOpen(true)}
+            onFilesChanged={() => void refreshTree()}
           />
         </aside>
 

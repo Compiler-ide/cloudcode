@@ -2673,3 +2673,196 @@ code {
 .ai-test-result.info {
   color: var(--text-1);
 }
+
+/* ==========================================================================
+   Agent 工具调用（v0.0.2）：步骤时间线 + 审批卡片
+   ========================================================================== */
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.mode-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text-0);
+}
+.mode-toggle.on {
+  border-color: rgba(91, 157, 255, 0.55);
+  background: rgba(91, 157, 255, 0.14);
+  color: #cfe0ff;
+}
+
+.agent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(10, 16, 26, 0.72);
+  border: 1px solid var(--border);
+}
+.agent-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 22px;
+  font-size: 11.5px;
+  color: var(--text-1);
+}
+.agent-step-ico {
+  width: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.agent-step.running .agent-step-ico {
+  color: var(--accent);
+}
+.agent-step.ok .agent-step-ico,
+.agent-step.approved .agent-step-ico {
+  color: var(--green);
+}
+.agent-step.error .agent-step-ico {
+  color: var(--red);
+}
+.agent-step.rejected .agent-step-ico {
+  color: var(--yellow);
+}
+.agent-step-tool {
+  display: grid;
+  place-items: center;
+  color: #7a93b8;
+  flex-shrink: 0;
+}
+.agent-step-text {
+  flex-shrink: 1;
+  min-width: 0;
+  color: var(--text-0);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.agent-step-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.agent-step-ms {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.approval-card {
+  margin: 8px 0 4px;
+  border-radius: 12px;
+  border: 1px solid rgba(227, 179, 65, 0.38);
+  background: rgba(227, 179, 65, 0.06);
+  overflow: hidden;
+}
+.approval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+.approval-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: rgba(227, 179, 65, 0.16);
+  color: var(--yellow);
+  flex-shrink: 0;
+}
+.approval-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.approval-title b {
+  font-size: 12px;
+  color: #f2d99a;
+  font-weight: 600;
+}
+.approval-title span {
+  font-size: 11.5px;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+}
+.approval-body {
+  border-top: 1px solid rgba(227, 179, 65, 0.2);
+  padding: 8px 10px 10px;
+}
+.approval-cmd {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #080d15;
+  border: 1px solid #1b2638;
+  color: #cbd7e8;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval-note {
+  font-size: 11.5px;
+  margin-bottom: 8px;
+}
+.agent-diff {
+  margin: 0 0 8px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid #1b2638;
+  background: #080d15;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.diff-line {
+  padding: 0 10px;
+  white-space: pre;
+  color: #93a4bd;
+}
+.diff-line.add {
+  color: #7ee787;
+  background: rgba(63, 185, 80, 0.12);
+}
+.diff-line.del {
+  color: #ffa198;
+  background: rgba(248, 81, 73, 0.1);
+}
+.diff-line.hunk {
+  color: #79c0ff;
+  background: rgba(56, 139, 253, 0.1);
+}
+.diff-line.muted {
+  color: var(--text-2);
+}
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -13,6 +13,7 @@ from .cache import build_cache
 from .config import APP_VERSION, settings
 from .db import engine, init_db
 from .gateway import register_gateway
+from .routers import agent as agent_router
 from .routers import ai, auth, files, system, terminal, workspaces
 from .seed import seed_demo
 from .services.sandbox import build_sandbox
@@ -76,6 +77,7 @@ app.include_router(auth.router)
 app.include_router(workspaces.router)
 app.include_router(files.router)
 app.include_router(ai.router)
+app.include_router(agent_router.router)
 app.include_router(terminal.router)
 
 

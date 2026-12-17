@@ -106,3 +106,35 @@ export type ToastItem = {
 };
 
 export type TemplateKey = 'blank' | 'python' | 'c' | 'web';
+
+// ---------- Agent 工具调用（v0.0.2） ----------
+export type AgentApproval = {
+  call_id: string;
+  tool: string;
+  label?: string;
+  risk?: string;
+  summary?: string;
+  args?: Record<string, unknown>;
+  preview?: Record<string, unknown>;
+};
+
+export type AgentEvent =
+  | { type: 'meta'; run_id: string; mode: string; model: string; provider?: string; workspace_id?: string }
+  | { type: 'run_started'; run_id?: string }
+  | {
+      type: 'tool_proposed';
+      call_id: string;
+      tool: string;
+      label?: string;
+      risk?: string;
+      summary?: string;
+      args?: Record<string, unknown>;
+    }
+  | { type: 'tool_started'; call_id: string; tool: string; label?: string; summary?: string }
+  | { type: 'tool_finished'; call_id: string; tool: string; status: 'ok' | 'error' | string; summary?: string; duration_ms?: number }
+  | { type: 'tool_approved' | 'tool_rejected'; call_id: string; tool: string; summary?: string }
+  | { type: 'approval_required'; run_id?: string; call_id: string; tool: string; label?: string; risk?: string; summary?: string; args?: Record<string, unknown>; preview?: Record<string, unknown> }
+  | { type: 'resuming'; run_id: string; approve: boolean }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; run_id?: string; text?: string }
+  | { type: 'error'; message: string };

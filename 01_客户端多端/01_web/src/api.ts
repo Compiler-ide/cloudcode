@@ -276,3 +276,85 @@ export async function streamChat(
     }
   }
 }
+
+// ---------- Agent SSE (v0.0.2) ----------
+export type AgentStreamPayload = {
+  workspace_id: string;
+  message: string;
+  context_path?: string | null;
+  context_content?: string | null;
+};
+
+async function readSse(
+  resp: Response,
+  onEvent: (evt: import('./types').AgentEvent) => void,
+): Promise<void> {
+  if (resp.status === 401) {
+    window.dispatchEvent(new CustomEvent('cloudcode:unauthorized'));
+    throw new Error('登录已过期');
+  }
+  if (!resp.ok || !resp.body) {
+    throw new Error(await parseError(resp));
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      const line = part
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim())
+        .join('');
+      if (!line) continue;
+      try {
+        onEvent(JSON.parse(line) as import('./types').AgentEvent);
+      } catch {
+        /* skip malformed event */
+      }
+    }
+  }
+}
+
+export async function streamAgentRun(
+  payload: AgentStreamPayload,
+  aiSettings: AiSettings,
+  onEvent: (evt: import('./types').AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  Object.assign(headers, byokHeaders(aiSettings));
+  const resp = await fetch('/api/v1/agent/runs', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  await readSse(resp, onEvent);
+}
+
+export async function streamAgentResume(
+  runId: string,
+  approve: boolean,
+  callId: string | undefined,
+  onEvent: (evt: import('./types').AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const resp = await fetch(`/api/v1/agent/runs/${encodeURIComponent(runId)}/resume`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ approve, call_id: callId || undefined }),
+    signal,
+  });
+  await readSse(resp, onEvent);
+}
