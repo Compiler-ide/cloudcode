@@ -65,6 +65,7 @@ class Conversation(Base):
     user_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(120), default="新对话", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)
 
 
 class Message(Base):

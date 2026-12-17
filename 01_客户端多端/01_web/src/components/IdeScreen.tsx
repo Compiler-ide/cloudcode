@@ -37,8 +37,10 @@ import {
   loadAiSettings,
   readFile,
   renameEntry,
+  runCopilot,
   saveAiSettings,
   saveFile,
+  shareAiSettings,
   systemStatus,
   uploadFiles,
 } from '../api';
@@ -56,6 +58,8 @@ import AiPanel from './AiPanel';
 import FileTree from './FileTree';
 import TerminalPanel, { type TerminalHandle } from './TerminalPanel';
 import SyncRibbon from './SyncRibbon';
+import SearchPanel from './SearchPanel';
+import HistoryPanel from './HistoryPanel';
 import { AiSettingsModal, ConfirmDialog, InputDialog } from './Modals';
 
 const TEMPLATE_LABEL: Record<string, string> = {
@@ -141,6 +145,10 @@ export default function IdeScreen({
   const [selectedDir, setSelectedDir] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [aiOpen, setAiOpen] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [copilotBusy, setCopilotBusy] = useState(false);
+  const [copilotResult, setCopilotResult] = useState<{ title: string; text: string; mode: string } | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -158,6 +166,8 @@ export default function IdeScreen({
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
+  const activePathRef = useRef<string | null>(null);
+  activePathRef.current = activePath;
   const activeTab = tabs.find((t) => t.path === activePath) || null;
   const activeTabRef = useRef<OpenTab | null>(activeTab);
   activeTabRef.current = activeTab;
@@ -278,6 +288,11 @@ export default function IdeScreen({
         e.stopPropagation();
         void saveActiveRef.current();
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSearchOpen(true);
+      }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -310,6 +325,27 @@ export default function IdeScreen({
       workspaceId: workspace.id,
       onDevices: (list) => setDevices(list),
       onStatus: (s) => setSyncStatus(s),
+      onReconnected: () => {
+        // 断线重连后补齐：刷新文件树 + 重载当前文件（若本地干净）
+        void refreshTreeRef.current();
+        const tab = tabsRef.current.find((t) => t.path === activePathRef.current || t.path === activeTabRef.current?.path);
+        if (tab && tab.content === tab.savedContent) {
+          void readFile(workspace.id, tab.path)
+            .then((res) => {
+              if (res.content !== tab.savedContent) {
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.path === tab.path
+                      ? { ...t, content: res.content, savedContent: res.content, version: res.version }
+                      : t,
+                  ),
+                );
+                pushToast(`已同步 offline 期间的改动：${tab.path}`, 'info');
+              }
+            })
+            .catch(() => undefined);
+        }
+      },
       onEvent: (evt: SyncEvent) => {
         const payload = (evt.payload || {}) as Record<string, unknown>;
         // 事件按 "workspace_id" 过滤：只处理当前工作区（workspace.* 除外）
@@ -528,6 +564,42 @@ export default function IdeScreen({
     if (files.length) void doUpload(files, selectedDir);
   };
 
+  /** 副驾驶快捷操作（v0.0.6）：本地工具（统计/润色）优先，模型动作走 /ai/copilot。 */
+  const runCopilotAction = async (action: string, label: string) => {
+    const tab = activeTabRef.current;
+    if (!tab) {
+      pushToast('先打开一个文件', 'info');
+      return;
+    }
+    if (copilotBusy) return;
+    setCopilotBusy(true);
+    try {
+      const res = await runCopilot(
+        { action, text: tab.content, path: tab.path, workspace_id: workspace.id },
+        aiSettings,
+      );
+      if (action === 'polish_text' && res.result && typeof res.result.text === 'string') {
+        setCopilotResult({ title: label, text: String(res.result.text), mode: res.mode });
+      } else if (action === 'code_stats' && res.result) {
+        const r = res.result as Record<string, number>;
+        setCopilotResult({
+          title: label,
+          text: `行数 ${r.lines} · 非空行 ${r.non_empty_lines} · 代码行 ${r.code_lines} · 注释行 ${r.comment_lines} · 字符 ${r.chars}`,
+          mode: res.mode,
+        });
+      } else if (action === 'count_words' && res.result) {
+        const r = res.result as Record<string, number>;
+        setCopilotResult({ title: label, text: `词数 ${r.words} · 字符 ${r.chars}`, mode: res.mode });
+      } else {
+        setCopilotResult({ title: label, text: res.text || '（无结果）', mode: res.mode });
+      }
+    } catch (err: unknown) {
+      pushToast(err instanceof Error ? err.message : '副驾驶执行失败', 'error');
+    } finally {
+      setCopilotBusy(false);
+    }
+  };
+
   const runActive = async () => {
     const tab = activeTabRef.current;
     let cmd = '';
@@ -559,10 +631,52 @@ export default function IdeScreen({
     }
     if (tab && tab.content !== tab.savedContent) await saveActive();
     setTerminalOpen(true);
+    if (/\b(gcc|g\+\+|clang|cc)\b/.test(cmd)) {
+      const probed = await probeCompiler(cmd);
+      if (!probed) return;
+      if (probed !== cmd) {
+        cmd = probed;
+        pushToast('已检测到 clang（未找到 gcc），改用 clang 运行', 'info');
+      }
+    }
     window.setTimeout(() => {
       const ok = termRef.current?.run(cmd);
       if (!ok) pushToast('终端尚未连接，请稍候再试', 'error');
     }, 200);
+  };
+
+  /** 编译器探测（v0.0.6）：优先 gcc，其次 clang；都没有则提示。 */
+  const probeCompiler = async (cmd: string): Promise<string | null> => {
+    try {
+      const wsId = workspace.id;
+      const probe = await new Promise<string>((resolve) => {
+        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+        const token = localStorage.getItem('cloudcode_token') || '';
+        const sock = new WebSocket(`${proto}://${location.host}/ws/terminal/${wsId}?token=${encodeURIComponent(token)}`);
+        let out = '';
+        const timer = window.setTimeout(() => { try { sock.close(); } catch { /* ignore */ } resolve(''); }, 4000);
+        sock.onopen = () => sock.send(JSON.stringify({ type: 'command', command: 'command -v gcc || command -v clang || echo NO_COMPILER' }));
+        sock.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'output') out += msg.data || '';
+            if (msg.type === 'exit') {
+              window.clearTimeout(timer);
+              try { sock.close(); } catch { /* ignore */ }
+              resolve(out.trim());
+            }
+          } catch { /* ignore */ }
+        };
+        sock.onerror = () => { window.clearTimeout(timer); resolve(''); };
+      });
+      if (!probe || probe.includes('NO_COMPILER')) {
+        pushToast('未检测到 C 编译器（gcc/clang）。可安装 gcc 后重试，或切换到 Python 运行', 'error');
+        return null;
+      }
+      return probe.includes('clang') && !probe.includes('gcc') ? cmd.replace(/\bgcc\b/g, 'clang') : cmd;
+    } catch {
+      return cmd; /* 探测失败不阻断，按原命令执行 */
+    }
   };
 
   const initial = (user.name || user.email).slice(0, 1).toUpperCase();
@@ -657,16 +771,16 @@ export default function IdeScreen({
             <Files size={20} />
           </button>
           <button
-            className="activity-btn"
-            title="搜索（v0.0.2 规划）"
-            onClick={() => pushToast('全局搜索将在 v0.0.2 提供', 'info')}
+            className={`activity-btn ${searchOpen ? 'active' : ''}`}
+            title="全局搜索（Ctrl+Shift+F）"
+            onClick={() => setSearchOpen((v) => !v)}
           >
             <Search size={20} />
           </button>
           <button
-            className="activity-btn"
-            title="源代码管理（v0.0.3 规划）"
-            onClick={() => pushToast('Git 面板将在 v0.0.3 提供', 'info')}
+            className={`activity-btn ${historyOpen ? 'active' : ''}`}
+            title="文件历史 / 版本回滚"
+            onClick={() => setHistoryOpen((v) => !v)}
           >
             <GitBranch size={20} />
           </button>
@@ -687,7 +801,26 @@ export default function IdeScreen({
           </button>
         </nav>
 
-        <aside className="sidebar" style={{ display: sidebarOpen ? 'flex' : 'none' }}>
+        <aside className="sidebar" style={{ display: sidebarOpen || searchOpen || historyOpen ? 'flex' : 'none' }}>
+          {historyOpen && (
+            <HistoryPanel
+              workspaceId={workspace.id}
+              path={activePath}
+              onClose={() => setHistoryOpen(false)}
+              onRestored={(path) => void openFile(path)}
+              pushToast={pushToast}
+            />
+          )}
+          {!historyOpen && searchOpen && (
+            <SearchPanel
+              workspaceId={workspace.id}
+              onOpenFile={(path) => void openFile(path)}
+              onClose={() => setSearchOpen(false)}
+              pushToast={pushToast}
+            />
+          )}
+          {!searchOpen && !historyOpen && (
+          <>
           <div className="side-head">
             <span>资源管理器</span>
             <button
@@ -758,6 +891,8 @@ export default function IdeScreen({
               />
             )}
           </div>
+          </>
+          )}
         </aside>
 
         <main className="editor-area">
@@ -801,6 +936,32 @@ export default function IdeScreen({
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
+                  title="查看该文件的历史版本"
+                  onClick={() => setHistoryOpen((v) => !v)}
+                >
+                  <GitBranch size={13} /> 历史
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  title="统计代码行数（本地，无需模型）"
+                  disabled={copilotBusy}
+                  onClick={() => void runCopilotAction('code_stats', '代码统计')}
+                >
+                  统计
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  title="本地润色当前文件（去多余空白）"
+                  disabled={copilotBusy}
+                  onClick={() => void runCopilotAction('polish_text', '本地润色')}
+                >
+                  润色
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
                   disabled={!dirty || saving}
                   onClick={() => void saveActive()}
                 >
@@ -808,6 +969,36 @@ export default function IdeScreen({
                   {saving ? '保存中…' : dirty ? '保存 (Ctrl+S)' : '已保存'}
                 </button>
               </div>
+              {copilotResult && (
+                <div className="copilot-result">
+                  <div className="copilot-result-head">
+                    <b>{copilotResult.title}</b>
+                    <span className="copilot-mode">{copilotResult.mode === 'local' ? '本地' : copilotResult.mode === 'live' ? '模型' : '离线建议'}</span>
+                    <span className="flex1" />
+                    {copilotResult.title === '本地润色' && (
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-xs"
+                        onClick={() => {
+                          const tab = activeTabRef.current;
+                          if (!tab) return;
+                          setTabs((prev) =>
+                            prev.map((t) => (t.path === tab.path ? { ...t, content: copilotResult.text } : t)),
+                          );
+                          setCopilotResult(null);
+                          pushToast('已应用润色结果（请保存以同步到其他设备）', 'success');
+                        }}
+                      >
+                        应用到编辑器
+                      </button>
+                    )}
+                    <button type="button" className="icon-btn xs" title="关闭" onClick={() => setCopilotResult(null)}>
+                      <X size={13} />
+                    </button>
+                  </div>
+                  <pre className="copilot-result-body">{copilotResult.text}</pre>
+                </div>
+              )}
               <div className="editor-main">
                 <Editor
                   theme="cloudcode-dark"
@@ -961,6 +1152,7 @@ export default function IdeScreen({
             aiSettings={aiSettings}
             serverAiMode={status?.ai.mode || 'demo'}
             serverModel={status?.ai.model || ''}
+            sharedAi={status?.shared_ai || null}
             onOpenSettings={() => setSettingsOpen(true)}
             onFilesChanged={() => void refreshTree()}
           />
@@ -1090,8 +1282,11 @@ export default function IdeScreen({
             saveAiSettings(s);
             setAiSettings(s);
             setSettingsOpen(false);
+            if (s.apiKey.trim() && s.baseUrl.trim() && s.model.trim()) {
+              void shareAiSettings(s);
+            }
             pushToast(
-              s.apiKey ? '已保存 AI 设置（BYOK 仅保存在本机浏览器）' : '已保存 AI 设置',
+              s.apiKey ? '已保存 AI 设置（本机保存；同账号其他端可复用该配置）' : '已保存 AI 设置',
               'success',
             );
           }}

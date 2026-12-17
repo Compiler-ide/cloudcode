@@ -3000,3 +3000,274 @@ code {
   color: var(--text-1);
   font-style: italic;
 }
+
+/* highlight.js 代码块配色（深色，与 CloudCode token 对齐） */
+.hljs { color: #cbd7e8; background: transparent; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section, .hljs-doctag, .hljs-type { color: #c792ea; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-meta .hljs-string { color: #a5d6a7; }
+.hljs-comment, .hljs-quote { color: #5c6f8a; font-style: italic; }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link { color: #f78c6c; }
+.hljs-title, .hljs-title.class_, .hljs-title.function_, .hljs-built_in { color: #82aaff; }
+.hljs-variable, .hljs-template-variable, .hljs-attr, .hljs-params { color: #d6e0ee; }
+.hljs-tag, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: #7fdbca; }
+.hljs-meta, .hljs-operator, .hljs-punctuation { color: #89ddff; }
+.hljs-deletion { color: #ffa198; background: rgba(248, 81, 73, 0.12); }
+
+/* ==========================================================================
+   搜索面板（v0.0.6）
+   ========================================================================== */
+.search-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-1);
+}
+.search-form {
+  padding: 8px 10px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: #0a0f16;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+}
+.search-input-wrap:focus-within {
+  border-color: #3f6fb8;
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text-0);
+  font-size: 12.5px;
+}
+.search-input::placeholder {
+  color: #4e5f77;
+}
+.search-toggle {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+.search-replace {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.search-replace .search-input {
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: #0a0f16;
+  padding: 0 8px;
+  height: 32px;
+}
+.search-meta {
+  padding: 2px 12px 6px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.search-error {
+  padding: 0 12px 6px;
+  font-size: 11.5px;
+  color: var(--yellow);
+}
+.search-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 6px 12px;
+}
+.search-group {
+  margin-bottom: 8px;
+}
+.search-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-0);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 6px;
+  text-align: left;
+}
+.search-file:hover {
+  background: var(--bg-hover);
+}
+.search-file .ellipsis {
+  flex: 1;
+  min-width: 0;
+}
+.search-count {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(91, 157, 255, 0.16);
+  color: #cfe0ff;
+}
+.search-hit {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px 4px 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  border-radius: 6px;
+  text-align: left;
+}
+.search-hit:hover {
+  background: var(--bg-hover);
+  color: var(--text-0);
+}
+.search-line {
+  color: var(--text-2);
+  flex-shrink: 0;
+  font-size: 10.5px;
+  width: 26px;
+  text-align: right;
+}
+.search-more {
+  padding: 4px 24px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+/* ==========================================================================
+   文件历史 / 版本回滚面板（v0.0.6）
+   ========================================================================== */
+.history-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+}
+.history-panel .side-head svg {
+  vertical-align: -2px;
+}
+.history-empty {
+  padding: 14px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.history-empty b {
+  color: var(--text-0);
+  font-weight: 600;
+}
+.history-list {
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 4px 6px;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 11.5px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+}
+.history-item:hover {
+  background: var(--bg-hover);
+}
+.history-item.on {
+  background: rgba(91, 157, 255, 0.14);
+  color: #cfe0ff;
+}
+.history-time {
+  flex: 1;
+  font-family: var(--font-mono);
+}
+.history-bytes {
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+.history-actions {
+  padding: 4px 12px 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+.history-diff {
+  flex: 1;
+  min-height: 80px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  background: #080d15;
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* 副驾驶快捷结果面板（v0.0.6） */
+.copilot-result {
+  border-bottom: 1px solid var(--border);
+  background: #0c121b;
+  max-height: 180px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.copilot-result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-1);
+}
+.copilot-result-head b {
+  color: var(--text-0);
+  font-weight: 600;
+}
+.copilot-mode {
+  font-size: 10px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+}
+.copilot-result-body {
+  margin: 0;
+  padding: 0 12px 8px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #cbd7e8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

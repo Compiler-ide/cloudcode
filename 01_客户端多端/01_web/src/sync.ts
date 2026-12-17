@@ -31,6 +31,8 @@ type Options = {
   onEvent: SyncListener;
   onDevices?: DevicesListener;
   onStatus?: (status: 'connected' | 'reconnecting' | 'offline') => void;
+  /** 断线重连成功（非首次连接）时触发：用于增量补齐遗漏事件（v0.0.6） */
+  onReconnected?: () => void;
 };
 
 /**
@@ -80,8 +82,10 @@ export function startSync(options: Options): () => void {
         signal: controller.signal,
       });
       if (!resp.ok || !resp.body) throw new Error(`sync http ${resp.status}`);
+      const wasRetry = retry > 0;
       options.onStatus?.('connected');
       retry = 0;
+      if (wasRetry) options.onReconnected?.();
       const reader = resp.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';

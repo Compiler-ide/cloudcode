@@ -22,6 +22,8 @@ COPY 03_业务服务集群/01_core_api/app ./app
 
 # 前端构建产物（由后端 FastAPI 静态托管；需先在本地或 CI 构建 01_客户端多端/01_web/dist）
 COPY 01_客户端多端/01_web/dist ./frontend_dist
+# 手机端 H5（零构建，直接托管 /mobile）
+COPY 01_客户端多端/03_mobile/mobile-web ./mobile-web
 
 # 非 root 运行（工作区目录需可写）
 RUN useradd -m -u 10001 cloudcode && mkdir -p /opt/cloudcode/data && chown -R cloudcode:cloudcode /app /opt/cloudcode
@@ -29,7 +31,8 @@ USER cloudcode
 
 ENV PATH="/app/.venv/bin:$PATH" \
     DATA_DIR=/opt/cloudcode/data \
-    FRONTEND_DIST=/app/frontend_dist
+    FRONTEND_DIST=/app/frontend_dist \
+    MOBILE_WEB_DIR=/app/mobile-web
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

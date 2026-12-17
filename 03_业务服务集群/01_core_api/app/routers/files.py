@@ -12,6 +12,7 @@ from ..models import ProjectEvent, Workspace
 from ..schemas import FileCreateRequest, FileRenameRequest, FileWriteRequest
 from ..services.audit import add_audit
 from ..services.sync import file_version as _file_version
+from ..services.file_history import snapshot_before_write as _snapshot_before_write
 from ..services.sync import get_hub as _get_hub
 from ..services.files import (
     FileServiceError,
@@ -78,6 +79,37 @@ async def _broadcast(
         pass
 
 
+def workspace_quota_check(root, extra_files: int = 0, extra_bytes: int = 0) -> None:
+    """工作区配额检查（文件数/总字节）；超限抛 413。"""
+    from ..config import settings as _settings
+
+    max_files = int(getattr(_settings, "workspace_max_files", 0) or 0)
+    max_bytes = int(getattr(_settings, "workspace_max_bytes", 0) or 0)
+    if max_files <= 0 and max_bytes <= 0:
+        return
+    files = 0
+    total = 0
+    try:
+        for p in root.rglob("*"):
+            if any(part in {".git", "node_modules", ".venv", "__pycache__"} for part in p.parts):
+                continue
+            if p.is_file():
+                files += 1
+                total += p.stat().st_size
+    except OSError:
+        return
+    if max_files and files + extra_files > max_files:
+        raise HTTPException(
+            status_code=413,
+            detail=f"工作区文件数已达上限（{max_files}），请删除不需要的文件后再试",
+        )
+    if max_bytes and total + extra_bytes > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"工作区总大小已达上限（{max_bytes // (1024 * 1024)}MB），请清理后再试",
+        )
+
+
 def _fail(exc: FileServiceError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.message)
 
@@ -121,6 +153,22 @@ async def save_content(
             },
         )
     try:
+        existing = 0
+        old_text: str | None = None
+        try:
+            _t = safe_resolve(root, rel)
+            if _t.exists() and _t.is_file():
+                existing = _t.stat().st_size
+                old_text = _t.read_text(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            existing = 0
+            old_text = None
+        workspace_quota_check(root, 0, max(0, len(payload.content.encode("utf-8")) - existing))
+        if old_text is not None and old_text != payload.content:
+            try:
+                _snapshot_before_write(root, rel, old_text)
+            except Exception:  # noqa: BLE001
+                pass
         info = write_text(root, payload.path, payload.content)
         await record_file_meta(session, ws.id, root, info["path"])
         add_audit(session, "file.write", user_id=ws.user_id, workspace_id=ws.id, detail=info["path"])
@@ -151,6 +199,8 @@ async def create(
 ) -> dict:
     root = workspace_root(ws.id)
     try:
+        if not payload.is_dir:
+            workspace_quota_check(root, 1, 0)
         info = create_entry(root, payload.path, payload.is_dir)
         await record_file_meta(session, ws.id, root, info["path"])
         add_audit(session, "file.create", user_id=ws.user_id, workspace_id=ws.id, detail=info["path"])
@@ -175,6 +225,12 @@ async def rename(
     try:
         new_rel = rename_entry(root, payload.path, payload.new_name)
         old_rel = normalize_rel(payload.path)
+        try:
+            _t = safe_resolve(root, new_rel)
+            if _t.exists() and _t.is_file():
+                _snapshot_before_write(root, new_rel, _t.read_text(encoding="utf-8", errors="replace"))
+        except Exception:  # noqa: BLE001
+            pass
         await record_file_meta(session, ws.id, root, old_rel, removed=True)
         await record_file_meta(session, ws.id, root, new_rel)
         add_audit(session, "file.rename", user_id=ws.user_id, workspace_id=ws.id, detail=f"{old_rel} -> {new_rel}")
@@ -198,6 +254,12 @@ async def delete(
     root = workspace_root(ws.id)
     rel = normalize_rel(path)
     try:
+        try:
+            _t = safe_resolve(root, rel)
+            if _t.exists() and _t.is_file():
+                _snapshot_before_write(root, rel, _t.read_text(encoding="utf-8", errors="replace"))
+        except Exception:  # noqa: BLE001
+            pass
         delete_entry(root, path)
         await record_file_meta(session, ws.id, root, rel, removed=True)
         add_audit(session, "file.delete", user_id=ws.user_id, workspace_id=ws.id, detail=rel)
@@ -222,11 +284,17 @@ async def upload(
     root = workspace_root(ws.id)
     saved: list[str] = []
     try:
+        buffered: list[tuple[str, bytes]] = []
+        pending_bytes = 0
         for item in files:
             data = await item.read()
             if len(data) > MAX_UPLOAD_BYTES:
                 raise FileServiceError(f"文件 {item.filename} 超过 10MB 上传上限", 413)
-            rel = save_upload(root, dir, item.filename or "untitled.txt", data)
+            pending_bytes += len(data)
+            buffered.append((item.filename or "untitled.txt", data))
+        workspace_quota_check(root, len(buffered), pending_bytes)
+        for filename, data in buffered:
+            rel = save_upload(root, dir, filename, data)
             saved.append(rel)
         for rel in saved:
             await record_file_meta(session, ws.id, root, rel)

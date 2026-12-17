@@ -41,3 +41,16 @@ async def get_owned_workspace(
     if ws is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="工作区不存在")
     return ws
+
+
+async def get_admin_user(user: User = Depends(get_current_user)) -> User:
+    """管理端鉴权：仅 admin_emails 白名单内的邮箱；生产环境必须显式配置 ADMIN_EMAILS。"""
+    from .config import settings
+
+    raw = (settings.admin_emails or "").strip()
+    allowed = {e.strip().lower() for e in raw.split(",") if e.strip()}
+    if settings.app_env == "production" and not allowed:
+        raise HTTPException(status_code=403, detail="管理后台未启用（未配置 ADMIN_EMAILS）")
+    if allowed and user.email.lower() not in allowed:
+        raise HTTPException(status_code=403, detail="无管理权限")
+    return user

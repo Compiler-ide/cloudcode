@@ -201,3 +201,28 @@ textarea.code {
   .content { max-width: 760px; width: 100%; margin: 0 auto; padding-left: 0; padding-right: 0; }
   .topbar { padding-left: max(14px, calc(50vw - 380px)); padding-right: max(14px, calc(50vw - 380px)); }
 }
+
+/* AI 对话（手机端，v0.0.6） */
+.ai-msg { display: flex; margin-bottom: 10px; }
+.ai-msg.user { justify-content: flex-end; }
+.ai-bubble {
+  max-width: 88%;
+  padding: 9px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-msg.user .ai-bubble {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.28), rgba(99, 102, 241, 0.24));
+  border: 1px solid rgba(99, 140, 255, 0.3);
+  color: #e8f0ff;
+  border-radius: 14px 14px 4px 14px;
+}
+.ai-msg.assistant .ai-bubble {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  color: #d3dcea;
+  border-radius: 14px 14px 14px 4px;
+}

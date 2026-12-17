@@ -31,7 +31,7 @@ def test_health_and_status() -> None:
     assert client.get("/api/v1/health").json()["status"] == "ok"
     with client:
         status = client.get("/api/v1/system/status").json()
-    assert status["version"] == "0.0.5"
+    assert status["version"] == "0.0.6"
     assert status["database"]["engine"] == "sqlite"
     assert status["sandbox"]["provider"] == "local-process"
     assert status["ai"]["mode"] == "demo"

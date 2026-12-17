@@ -208,6 +208,23 @@ export async function downloadEntry(wsId: string, path: string): Promise<void> {
 // ---------- AI providers / diagnostics ----------
 export const getAiProviders = () => apiFetch<AiProvider[]>('/api/v1/ai/providers');
 
+/** 把 BYOK 设置上报到账号级内存缓存，供同账号其他端（手机）复用；不落库。 */
+export const shareAiSettings = (settings: AiSettings) =>
+  apiFetch<{ ok: boolean }>('/api/v1/sync/ai-settings', {
+    method: 'POST',
+    body: JSON.stringify({
+      device_id: getDeviceId(),
+      base_url: settings.baseUrl.trim(),
+      model: settings.model.trim(),
+      api_key: settings.apiKey.trim(),
+    }),
+  }).catch(() => undefined);
+
+export const fetchSharedAiSettings = () =>
+  apiFetch<{ available: boolean; base_url: string; model: string }>('/api/v1/sync/ai-settings').catch(
+    () => ({ available: false, base_url: '', model: '' }),
+  );
+
 function byokHeaders(settings: AiSettings): Record<string, string> {
   const headers: Record<string, string> = {};
   // BYOK：只随请求头透传，后端不落库
@@ -386,4 +403,63 @@ export const listProjectChanges = (wsId: string, since?: string) =>
     online_devices: number;
   }>(
     `/api/v1/sync/projects/${encodeURIComponent(wsId)}/changes${since ? `?since=${encodeURIComponent(since)}` : ''}`,
+  );
+
+// ---------- 文件历史 / 回滚（v0.0.6，Git 面板底座） ----------
+export type FileSnapshot = { id: string; ts: number; bytes: number };
+
+export const listFileHistory = (wsId: string, path: string) =>
+  apiFetch<{ path: string; exists: boolean; version: string; snapshots: FileSnapshot[] }>(
+    `/api/v1/workspaces/${wsId}/files/history?path=${encodeURIComponent(path)}`,
+  );
+
+export const readFileSnapshot = (wsId: string, path: string, snapId: string) =>
+  apiFetch<{ path: string; id: string; content: string }>(
+    `/api/v1/workspaces/${wsId}/files/history/${encodeURIComponent(snapId)}?path=${encodeURIComponent(path)}`,
+  );
+
+export const diffFileSnapshot = (wsId: string, path: string, snapId: string) =>
+  apiFetch<{ path: string; id: string; diff: string; truncated: boolean }>(
+    `/api/v1/workspaces/${wsId}/files/history/${encodeURIComponent(snapId)}/diff?path=${encodeURIComponent(path)}`,
+  );
+
+export const restoreFileSnapshot = (wsId: string, path: string, snapId: string) =>
+  apiFetch<{ ok: boolean; path: string; size: number; version: string }>(
+    `/api/v1/workspaces/${wsId}/files/restore`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        path,
+        snapshot_id: snapId,
+        device_id: getDeviceId(),
+        device_name: encodeURIComponent(getDeviceName()),
+      }),
+    },
+  );
+
+// ---------- 副驾驶（v0.0.6）：本地工具优先，模型兜底 ----------
+export type CopilotResult = {
+  ok: boolean;
+  mode: 'local' | 'live' | 'offline';
+  action: string;
+  text: string | null;
+  result: Record<string, unknown> | null;
+  warning?: string;
+};
+
+export const runCopilot = (
+  payload: { action: string; text: string; path?: string | null; workspace_id?: string },
+  aiSettings: AiSettings,
+) =>
+  apiFetch<CopilotResult>('/api/v1/ai/copilot', {
+    method: 'POST',
+    headers: byokHeaders(aiSettings),
+    body: JSON.stringify(payload),
+  });
+
+
+/** v0.0.6：读取 Agent 运行的事件历史（刷新/断线后恢复时间线）。 */
+export const getRunEvents = (runId: string) =>
+  apiFetch<{ run_id: string; status: string; events: import('./types').AgentEvent[] }>(
+    `/api/v1/agent/runs/${encodeURIComponent(runId)}/events`,
   );

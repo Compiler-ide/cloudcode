@@ -14,7 +14,7 @@ from ..config import settings
 from ..models import FileMeta
 
 MAX_EDITABLE_BYTES = 2 * 1024 * 1024
-IGNORE_NAMES = {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache"}
+IGNORE_NAMES = {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".cloudcode_history"}
 
 
 class FileServiceError(Exception):

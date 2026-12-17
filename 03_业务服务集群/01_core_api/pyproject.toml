@@ -1,6 +1,6 @@
 [project]
 name = "cloudcode-core-api"
-version = "0.0.5"
+version = "0.0.6"
 description = "CloudCode core API: API gateway middleware, auth, workspaces, files, terminal WS, AI SSE (modular monolith for v0.0.1)"
 readme = "README.md"
 requires-python = ">=3.12"

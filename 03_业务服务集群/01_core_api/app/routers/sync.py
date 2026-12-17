@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import SessionLocal, get_session
 from ..deps import get_current_user
 from ..models import Conversation, ProjectEvent, User, Workspace
-from ..schemas import SyncPresenceRequest
+from ..schemas import SyncAiSettingsRequest, SyncPresenceRequest
 from ..security import decode_access_token
 from ..services.files import build_tree, workspace_root
 from ..services.sync import DEVICE_TIMEOUT_SECONDS, HEARTBEAT_SECONDS, get_hub
@@ -140,6 +140,40 @@ async def presence(
         )
     await hub.touch(payload.device_id, workspace_id=payload.workspace_id, file=payload.file)
     return {"ok": True, "online": hub.count_online(user.id), "devices": hub.devices(user.id)}
+
+
+@router.post("/ai-settings")
+async def share_ai_settings(
+    payload: SyncAiSettingsRequest,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """把 BYOK 设置（Base URL / 模型 / Key）上报给账号级内存缓存，供同账号其他端（手机）复用。
+
+    安全：仅存进程内存、不写库、不写日志、不出现在任何响应；仅本人可读。
+    """
+    if not payload.base_url.strip() or not payload.model.strip() or not payload.api_key.strip():
+        raise HTTPException(status_code=400, detail="base_url / model / api_key 均不能为空")
+    hub = get_hub()
+    hub.set_ai_settings(
+        payload.device_id,
+        base_url=payload.base_url,
+        model=payload.model,
+        api_key=payload.api_key,
+    )
+    return {"ok": True, "available": True}
+
+
+@router.get("/ai-settings")
+async def get_ai_settings(user: User = Depends(get_current_user)) -> dict:
+    """返回账号级 AI 设置是否可用（不返回 Key 本身，只返回脱敏信息）。"""
+    cfg = get_hub().ai_settings_of(user.id)
+    if not cfg:
+        return {"available": False, "base_url": "", "model": ""}
+    return {
+        "available": True,
+        "base_url": cfg.get("base_url", ""),
+        "model": cfg.get("model", ""),
+    }
 
 
 @router.get("/devices")
@@ -288,4 +322,6 @@ async def project_changes(
         ],
         "conversations": len(convs),
         "online_devices": get_hub().count_online(user.id),
+        "version": len(rows),
+        "since": since,
     }

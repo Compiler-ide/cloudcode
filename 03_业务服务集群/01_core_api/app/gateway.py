@@ -20,6 +20,8 @@ RULES: list[tuple[str, str, int, int]] = [
     ("/api/v1/agent/runs", "POST", 20, 60),
     ("/api/v1/agent/runs/{run_id}/resume", "POST", 60, 60),
     ("/api/v1/sync/presence", "POST", 240, 60),
+    ("/api/v1/ai/copilot", "POST", 60, 60),
+    ("/api/v1/agent/admin/runs", "POST", 20, 60),
 ]
 
 

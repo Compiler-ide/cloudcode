@@ -14,7 +14,8 @@ from .config import APP_VERSION, REPO_ROOT, settings
 from .db import engine, init_db
 from .gateway import register_gateway
 from .routers import agent as agent_router
-from .routers import ai, auth, files, sync as sync_router, system, terminal, workspaces
+from .routers import agent_admin
+from .routers import ai, auth, copilot, files, history as history_router, sync as sync_router, system, terminal, workspaces
 from .seed import seed_demo
 from .services.sandbox import build_sandbox
 
@@ -77,13 +78,16 @@ app.include_router(auth.router)
 app.include_router(workspaces.router)
 app.include_router(files.router)
 app.include_router(ai.router)
+app.include_router(copilot.router)
+app.include_router(history_router.router)
 app.include_router(agent_router.router)
+app.include_router(agent_admin.router)
 app.include_router(terminal.router)
 app.include_router(sync_router.router)
 
 
 # ---- 手机端 H5（零构建：由仓库 01_客户端多端/03_mobile/mobile-web 直接托管，可单独 /mobile 访问） ----
-MOBILE_WEB_DIST: Path = REPO_ROOT / "01_客户端多端" / "03_mobile" / "mobile-web"
+MOBILE_WEB_DIST: Path = settings.mobile_web_path
 if MOBILE_WEB_DIST.exists():
     @app.get("/mobile", include_in_schema=False)
     async def mobile_index() -> FileResponse:
@@ -93,6 +97,21 @@ if MOBILE_WEB_DIST.exists():
     async def mobile_files(filename: str) -> FileResponse:
         target = (MOBILE_WEB_DIST / filename).resolve()
         if target.is_file() and MOBILE_WEB_DIST.resolve() in target.parents:
+            return FileResponse(target)
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+# ---- 管理后台（零构建：仓库 01_客户端多端/05_admin，/admin 访问） ----
+ADMIN_DIST: Path = REPO_ROOT / "01_客户端多端" / "05_admin"
+if ADMIN_DIST.exists():
+    @app.get("/admin", include_in_schema=False)
+    async def admin_index() -> FileResponse:
+        return FileResponse(ADMIN_DIST / "index.html")
+
+    @app.get("/admin/{filename:path}", include_in_schema=False)
+    async def admin_files(filename: str) -> FileResponse:
+        target = (ADMIN_DIST / filename).resolve()
+        if target.is_file() and (ADMIN_DIST.resolve() in target.parents):
             return FileResponse(target)
         raise HTTPException(status_code=404, detail="Not Found")
 

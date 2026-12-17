@@ -44,6 +44,7 @@ export type SystemStatus = {
     byok: boolean;
     tool_calling: boolean;
   };
+  shared_ai?: { available: boolean; model: string; base_url: string } | null;
   limits: { max_upload_mb: number; max_editable_mb: number };
   demo_account: { email: string; password: string } | null;
 };

@@ -2,6 +2,45 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.6] — 2026-12-17 — 代码智能 / 副驾驶 / 文件历史 / 管理后台 / 跨端 AI 与断线补齐
+
+### 新增
+- **副驾驶（本地工具优先，模型兜底）**：`app/routers/copilot.py`（`POST /api/v1/ai/copilot`、`GET /ai/copilot/tools`）
+  - 本地只读工具（不调用模型、无需 Key）：`polish_text`、`code_stats`、`count_words`（同时登记进 Agent 工具白名单）
+  - 模型动作：`explain / improve / test / refactor / comment / fix`；无 Key 或上游失败时降级为本地规则建议（`mode=offline`）
+  - IDE 面包屑新增「统计」「润色」快捷按钮与结果面板（润色可一键应用到编辑器）
+- **文件历史与版本回滚（替代 Git 面板的最小实现）**：`app/services/file_history.py`、`app/routers/history.py`
+  - 写/删/改名**前**自动保存旧内容快照（`data/workspaces/{id}/.cloudcode_history/`，`.cloudcode_history` 加入忽略名单）
+  - 接口：`GET /files/history?path=`、`GET /files/history/{snap_id}`、`GET /files/history/{snap_id}/diff`、`POST /files/restore`（恢复前再存快照 + 广播 `file.updated`）
+  - 前端 `HistoryPanel`（活动栏 GitBranch 图标 + 编辑器"历史"按钮）
+- **跨端 AI 与断线补齐**
+  - 账号级 BYOK 共享（仅进程内存）：`POST/GET /api/v1/sync/ai-settings`；解析顺序 请求头 > 服务端 .env > 账号共享缓存（`services/ai_settings.py:resolve_ai`）；网页端保存 AI 设置时自动上报
+  - `/ai/chat` 客户端断开即停止上游且不落库半截回答；新增 `AI_MAX_TOKENS` 配置
+  - `DELETE /api/v1/ai/conversations/{id}`；`conversations.updated_at` 轻量列迁移（`db.init_db`）
+  - SSE 重连补齐：手机端按 `changes` 游标增量合并 + 重载当前文件；网页端 `onReconnected` 刷新树并重载干净标签
+  - 手机端 AI 对话面板（复用 `/ai/chat` SSE，支持停止、自动加载最近会话）
+  - `GET /api/v1/agent/runs/{run_id}/events`；AI 面板据 `meta.run_id` 恢复步骤时间线
+- **Agent 增强**：同轮多个只读 `tool_call` 批量执行；多端接续管理端 `GET/POST /api/v1/agent/admin/runs`、`/runs/{id}/events|resume`（每用户 20 次）
+- **配额与运营**
+  - 工作区配额 `WORKSPACE_MAX_FILES=200`、`WORKSPACE_MAX_BYTES=20MB`，超限 413；上传改为先缓冲再校验
+  - 管理后台 `GET /api/v1/admin/stats`（`ADMIN_EMAILS` 白名单）+ `01_客户端多端/05_admin/` 页面（`/admin`）
+- **部署**：`backend.Dockerfile` 复制 `03_mobile/mobile-web`（`MOBILE_WEB_DIR`）；Compose 增加配额与 `AI_MAX_TOKENS`；Nginx 为 `/api/v1/sync/stream` 关缓冲并长超时、透传 `/mobile`
+- **依赖**：前端 `highlight.js`（MIT）用于 AI 面板代码块高亮（已登记技术来源矩阵）
+
+### 修复
+- `upload` 路由：配额校验前先缓冲全部文件，避免 `UploadFile` 二次读取为空
+- `init_db`：旧库缺 `conversations.updated_at` 时自动 `ALTER TABLE` 补齐
+
+### 验证
+- 后端 `pytest` → **41 passed**（新增 `tests/test_copilot.py` 8 项 + 多只读工具/共享 AI 测试）
+- 前端 `tsc --noEmit` → 0 error；`vite build` 成功（本地产物 93 资源），`dist/` 已更新
+- 真实 uvicorn：`/api/v1/health` → `0.0.6`；`/mobile`、`/admin`、`/admin/admin.js` → 200；copilot 本地工具 `mode=local`、无 Key 模型动作 `mode=offline`；`/admin/stats` 返回统计与最近事件
+
+### 已知限制
+- 文件历史每文件最多 40 个快照（非 git 提交图）；账号级 BYOK 共享为进程内缓存（多实例需 Redis）
+- 管理后台仅统计页；手机端终端仍为单命令执行
+- 桌面端仍未编译（本机无 Rust）
+
 ## [v0.0.5] — 2026-12-17 — 多端划分 + 账号级跨端同步（浏览器/桌面/手机）+ 开发框架复用规则
 
 ### 新增

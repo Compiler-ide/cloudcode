@@ -19,6 +19,7 @@ from ..deps import get_current_user
 from ..models import AuditLog, Conversation, Message, ProjectEvent, User, Workspace
 from ..schemas import AiTestRequest, ChatRequest
 from ..services.ai_providers import detect_provider, provider_presets, upstream_headers
+from ..services.ai_settings import resolve_ai
 
 logger = logging.getLogger("cloudcode.ai")
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
@@ -93,11 +94,14 @@ def _demo_reply(payload: ChatRequest, workspace: Workspace) -> str:
 
 
 async def _stream_upstream(
-    base_url: str, api_key: str, model: str, messages: list[dict], session_id: str | None = None
+    base_url: str, api_key: str, model: str, messages: list[dict], session_id: str | None = None,
+    *, max_tokens: int | None = None,
 ) -> AsyncGenerator[str, None]:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = upstream_headers(base_url, api_key, session_id=session_id)
     body = {"model": model, "messages": messages, "stream": True, "temperature": 0.2}
+    if max_tokens and max_tokens > 0:
+        body["max_tokens"] = int(max_tokens)
     timeout = httpx.Timeout(connect=10.0, read=120.0, write=20.0, pool=10.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         async with client.stream("POST", url, headers=headers, json=body) as resp:
@@ -154,6 +158,12 @@ async def chat(
     session.add(
         Message(conversation_id=conversation.id, role="user", content=payload.message)
     )
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+
+        conversation.updated_at = _dt.now(_tz.utc)
+    except Exception:  # noqa: BLE001
+        pass
     session.add(
         AuditLog(
             user_id=user.id,
@@ -186,9 +196,7 @@ async def chat(
     ).scalars().all()
     history = list(history)[-12:]
 
-    api_key = (request.headers.get("x-ai-api-key") or "").strip() or settings.ai_api_key.strip()
-    base_url = ((request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url).strip().rstrip("/")
-    model = (request.headers.get("x-ai-model") or "").strip() or settings.ai_model
+    base_url, api_key, model = resolve_ai(request, user.id)
     mode = "live" if api_key else "demo"
     provider = detect_provider(base_url)
 
@@ -219,20 +227,33 @@ async def chat(
             }
         )
         chunks: list[str] = []
+        cancelled = False
         try:
             if mode == "demo":
                 text = _demo_reply(payload, workspace)
                 for i in range(0, len(text), 6):
+                    if await request.is_disconnected():
+                        cancelled = True
+                        break
                     piece = text[i : i + 6]
                     chunks.append(piece)
                     yield _sse({"type": "delta", "text": piece})
                     await asyncio.sleep(0.012)
             else:
                 async for piece in _stream_upstream(
-                    base_url, api_key, model, llm_messages, session_id=f"chat-{conv_id}"
+                    base_url, api_key, model, llm_messages, session_id=f"chat-{conv_id}",
+                    max_tokens=getattr(settings, "ai_max_tokens", 0) or None,
                 ):
+                    if await request.is_disconnected():
+                        cancelled = True
+                        break
                     chunks.append(piece)
                     yield _sse({"type": "delta", "text": piece})
+            if cancelled:
+                # 客户端主动停止：不完整回答不落库，直接结束
+                logger.info("ai chat cancelled by client conv=%s", conv_id)
+                yield _sse({"type": "done"})
+                return
             full = "".join(chunks).strip()
             if full:
                 async with SessionLocal() as save_session:
@@ -277,6 +298,23 @@ async def list_conversations(
     ]
 
 
+@router.delete("/conversations/{conversation_id}")
+async def delete_conversation(
+    conversation_id: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    conv = await session.get(Conversation, conversation_id)
+    if conv is None or conv.user_id != user.id:
+        raise HTTPException(status_code=404, detail="对话不存在")
+    from sqlalchemy import delete as _delete
+
+    await session.execute(_delete(Message).where(Message.conversation_id == conversation_id))
+    await session.delete(conv)
+    await session.commit()
+    return {"ok": True, "id": conversation_id}
+
+
 @router.get("/conversations/{conversation_id}/messages")
 async def list_messages(
     conversation_id: str,
@@ -308,14 +346,9 @@ async def list_messages(
 # ---------------- Provider presets / connectivity helpers ----------------
 
 
-def _resolve_upstream(request: Request) -> tuple[str, str, str]:
-    """Resolve BYOK headers (priority) > server settings. Never logs the key."""
-    api_key = (request.headers.get("x-ai-api-key") or "").strip() or settings.ai_api_key.strip()
-    base_url = (
-        (request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url
-    ).strip().rstrip("/")
-    model = (request.headers.get("x-ai-model") or "").strip() or settings.ai_model.strip()
-    return base_url, api_key, model
+def _resolve_upstream(request: Request, user_id: str | None = None) -> tuple[str, str, str]:
+    """Resolve BYOK headers (priority) > server settings > 账号共享缓存. Never logs the key."""
+    return resolve_ai(request, user_id)
 
 
 @router.get("/providers")
@@ -329,7 +362,7 @@ async def list_upstream_models(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> dict:
-    base_url, api_key, _ = _resolve_upstream(request)
+    base_url, api_key, _ = _resolve_upstream(request, user.id)
     if not base_url:
         raise HTTPException(status_code=400, detail="请先填写 Base URL")
     if not api_key:
@@ -377,7 +410,7 @@ async def test_upstream(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Minimal non-stream chat request to verify Base URL / Key / model."""
-    base_url, api_key, model = _resolve_upstream(request)
+    base_url, api_key, model = _resolve_upstream(request, user.id)
     model = (payload.model or model or "").strip()
     if not base_url:
         raise HTTPException(status_code=400, detail="请先填写 Base URL")

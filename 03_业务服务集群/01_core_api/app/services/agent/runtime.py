@@ -36,6 +36,7 @@ class AgentRun:
     pending: dict[str, Any] | None = None
     final: str = ""
     error: str | None = None
+    history: list[dict[str, Any]] = field(default_factory=list)
 
 
 class AgentRuntime:
@@ -43,6 +44,7 @@ class AgentRuntime:
 
     MAX_RUNS = 64
     TTL_SECONDS = 30 * 60
+    MAX_RUNS_PER_USER = 20
 
     def __init__(self) -> None:
         self._runs: dict[str, AgentRun] = {}
@@ -54,6 +56,13 @@ class AgentRuntime:
         while len(self._runs) >= self.MAX_RUNS:
             oldest = next(iter(self._runs))
             self._runs.pop(oldest, None)
+
+    def _trim_user(self, user_id: str) -> None:
+        mine = [r for r in self._runs.values() if r.user_id == user_id]
+        mine.sort(key=lambda r: r.created_at)
+        while len(mine) > self.MAX_RUNS_PER_USER:
+            oldest = mine.pop(0)
+            self._runs.pop(oldest.run_id, None)
 
     def create(
         self,
@@ -103,6 +112,7 @@ class AgentRuntime:
             state=state,
         )
         self._runs[run_id] = run
+        self._trim_user(user_id)
         return run
 
     def get_for(self, run_id: str, user_id: str) -> AgentRun | None:
@@ -117,6 +127,7 @@ class AgentRuntime:
     async def execute(self, run: AgentRun, *, resume: dict[str, Any] | None = None) -> None:
         """执行/恢复图（流结束后状态即写入 run.status/pending/final）。"""
         async def on_event(evt: dict[str, Any]) -> None:
+            run.history.append(evt)
             await run.queue.put(evt)
 
         result = await run_agent(

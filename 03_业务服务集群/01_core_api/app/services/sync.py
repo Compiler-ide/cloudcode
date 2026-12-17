@@ -46,6 +46,8 @@ class Subscriber:
     platform: str
     workspace_id: str | None = None
     file: str | None = None
+    # AI 设置（BYOK 头，仅进程内存、不落库）——供手机端等无 Key 的端复用账号 AI 配置
+    ai_settings: dict[str, str] = field(default_factory=dict)
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     last_seen: float = field(default_factory=time.time)
     connected_at: float = field(default_factory=time.time)
@@ -101,6 +103,25 @@ class SyncHub:
             sub.workspace_id = workspace_id
         if file is not None:
             sub.file = file
+
+    def set_ai_settings(self, device_id: str, *, base_url: str, model: str, api_key: str) -> None:
+        sub = self._subs.get(device_id)
+        if sub is None:
+            return
+        sub.ai_settings = {"base_url": base_url.strip(), "model": model.strip(), "api_key": api_key.strip()}
+        sub.last_seen = time.time()
+
+    def ai_settings_of(self, user_id: str) -> dict[str, str] | None:
+        """返回该账号最近上报的 AI 设置（BYOK 头，仅内存，不写库/不写日志）。"""
+        best: Subscriber | None = None
+        for s in self._subs.values():
+            if s.user_id != user_id or not s.ai_settings.get("api_key"):
+                continue
+            if (time.time() - s.last_seen) > DEVICE_TIMEOUT_SECONDS * 10:  # 15 分钟无心跳作废
+                continue
+            if best is None or s.last_seen > best.last_seen:
+                best = s
+        return dict(best.ai_settings) if best else None
 
     def devices(self, user_id: str) -> list[dict[str, Any]]:
         now = time.time()

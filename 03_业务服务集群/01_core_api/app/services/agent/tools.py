@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import re
 import logging
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,9 @@ MAX_DIFF_CHARS = 12000
 RISK_LEVELS: dict[str, str] = {
     "list_files": "read",
     "read_file": "read",
+    "polish_text": "read",
+    "code_stats": "read",
+    "count_words": "read",
     "write_file": "write",
     "create_file": "write",
     "delete_file": "write",
@@ -119,6 +123,44 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "polish_text",
+            "description": "对一段文本做纯本地润色（去多余空白、统一换行、裁剪首尾），不做语义改写，不需要联网。返回处理后的文本。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "需要润色的原始文本。"}
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "code_stats",
+            "description": "统计一段代码的行数、代码行、注释行与字符数（纯本地，无需联网）。",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "代码文本。"}},
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "count_words",
+            "description": "统计一段文本的词数与字符数（纯本地，无需联网）。",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "文本。"}},
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_command",
             "description": "在沙箱中执行一条 shell 命令，返回退出码与输出（上限 60 秒、8 万字符）。",
             "parameters": {
@@ -168,6 +210,12 @@ def summarize_call(name: str, args: dict[str, Any]) -> str:
         return f"写入 {args.get('path', '')}（{len(content)} 字符）"
     if name == "create_file":
         return f"创建 {args.get('path', '')}"
+    if name == "polish_text":
+        return f"润色文本（{len(str(args.get('text') or ''))} 字符）"
+    if name == "code_stats":
+        return "统计代码行数"
+    if name == "count_words":
+        return f"统计词数（{len(str(args.get('text') or ''))} 字符）"
     if name == "delete_file":
         return f"删除 {args.get('path', '')}"
     if name == "run_command":
@@ -316,6 +364,12 @@ async def execute_tool(
             return _create_file(root, args)
         if name == "delete_file":
             return _delete_file(root, args)
+        if name == "polish_text":
+            return _polish_text(args)
+        if name == "code_stats":
+            return _code_stats(args)
+        if name == "count_words":
+            return _count_words(args)
         if name == "run_command":
             return await _run_command(sandbox, workspace_id, root, args)
     except FileServiceError as exc:
@@ -406,6 +460,12 @@ def result_summary(name: str, result: dict[str, Any]) -> str:
         return f"已写入 {result.get('bytes', 0)} 字节"
     if name == "create_file":
         return "已创建"
+    if name == "polish_text":
+        return f"已润色（{result.get('chars', 0)} 字符）"
+    if name == "code_stats":
+        return f"{result.get('lines', 0)} 行（代码 {result.get('code_lines', 0)}）"
+    if name == "count_words":
+        return f"{result.get('words', 0)} 词"
     if name == "delete_file":
         return "已删除"
     if name == "run_command":
@@ -429,3 +489,60 @@ __all__ = [
     "summarize_call",
     "tool_label",
 ]
+
+
+# ---------------- 副驾驶工具（v0.0.6）：纯本地、只读，不调用模型 ----------------
+def _polish_text(args: dict[str, Any]) -> dict[str, Any]:
+    text = str(args.get("text") or "")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.rstrip() for ln in normalized.split("\n")]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    out = "\n".join(lines).strip()
+    out = re.sub(r"[ \\t]+\n", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return {"text": out, "chars": len(out), "original_chars": len(text)}
+
+
+def _code_stats(args: dict[str, Any]) -> dict[str, Any]:
+    text = str(args.get("text") or "")
+    lines = text.split("\n")
+    non_empty = sum(1 for ln in lines if ln.strip())
+    code_lines = sum(1 for ln in lines if ln.strip() and not ln.strip().startswith(("#", "//", "/*", "*", "--")))
+    comment_lines = non_empty - code_lines
+    return {
+        "lines": len(lines),
+        "non_empty_lines": non_empty,
+        "code_lines": code_lines,
+        "comment_lines": comment_lines,
+        "chars": len(text),
+    }
+
+
+def _count_words(args: dict[str, Any]) -> dict[str, Any]:
+    text = str(args.get("text") or "")
+    parts = text.split()
+    return {"words": len(parts), "chars": len(text)}
+
+
+_COPILOT_LOCAL = {
+    "polish_text": _polish_text,
+    "code_stats": _code_stats,
+    "count_words": _count_words,
+}
+
+
+def copilot_local(tool_name: str, args: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """本地只读工具执行；未知工具返回 None（调用方转模型）。"""
+    fn = _COPILOT_LOCAL.get(tool_name or "")
+    if fn is None:
+        return None
+    try:
+        return fn(args or {})
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+
+
+COPILOT_LOCAL_TOOLS: list[str] = sorted(_COPILOT_LOCAL.keys())

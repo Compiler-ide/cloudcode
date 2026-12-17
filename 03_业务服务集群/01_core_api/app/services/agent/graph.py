@@ -337,16 +337,31 @@ def build_graph(
             },
         )
 
+    def _pending_calls(state: AgentState) -> list[dict[str, Any]]:
+        msgs = state.get("messages") or []
+        if not msgs:
+            return []
+        last = msgs[-1]
+        if last.get("role") != "assistant":
+            return []
+        calls = last.get("tool_calls") or []
+        return [c for c in calls if isinstance(c, dict)]
+
     async def gate(state: AgentState) -> Command:
-        call = _pending_call(state)
-        if call is None:
+        calls = _pending_calls(state)
+        if not calls:
             return Command(goto="finalize")
-        name = _call_name(call)
-        cid = _call_id(call)
-        if name not in RISK_LEVELS:
-            # 未知工具：不进入审批，直接走 exec 记失败（白名单判定在 exec）
+        first = calls[0]
+        name = _call_name(first)
+        cid = _call_id(first)
+        if len(calls) > 1 and all(is_read_only(_call_name(c)) for c in calls) and all(_call_name(c) in RISK_LEVELS for c in calls):
+            # 同一轮的多个只读调用：直接交给 exec 批量执行（v0.0.6）
+            for c in calls:
+                _emit_once(state, "tool_proposed", _call_id(c), _event(state, "tool_proposed", c))
             return Command(goto="exec")
-        _emit_once(state, "tool_proposed", cid, _event(state, "tool_proposed", call))
+        if name not in RISK_LEVELS:
+            return Command(goto="exec")
+        _emit_once(state, "tool_proposed", cid, _event(state, "tool_proposed", first))
         if is_read_only(name):
             return Command(goto="exec")
         return Command(goto="confirm")
@@ -427,7 +442,67 @@ def build_graph(
             },
         )
 
+    async def _exec_many_readonly(state: AgentState, calls: list[dict[str, Any]]) -> Command:
+        """同一轮多个只读 tool_call 批量执行（v0.0.6）。"""
+        msgs = list(state.get("messages", []))
+        tool_runs = list(state.get("tool_runs") or [])
+        failures = 0
+        for call in calls:
+            name = _call_name(call)
+            args = _call_args(call)
+            cid = _call_id(call)
+            started = time.perf_counter()
+            _emit_once(state, "tool_started", cid, _event(state, "tool_started", call))
+            try:
+                result = await execute_tool(
+                    name,
+                    args,
+                    workspace_id=state.get("workspace_id") or "",
+                    root=_root(state),
+                    sandbox=sandbox,
+                )
+                summary = result_summary(name, result)
+                duration_ms = int((time.perf_counter() - started) * 1000)
+                _emit_once(state, "tool_finished", cid, _event(state, "tool_finished", call, status="ok", summary=summary, duration_ms=duration_ms))
+                tool_runs.append(
+                    {
+                        "call_id": cid,
+                        "tool": name,
+                        "summary": summarize_call(name, args),
+                        "status": "ok",
+                        "result_summary": summary,
+                        "duration_ms": duration_ms,
+                    }
+                )
+                msgs.append({"role": "tool", "tool_call_id": cid, "content": _json(result)[:12000]})
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc) or "工具执行失败"
+                failures += 1
+                _emit_once(state, "tool_finished", cid, _event(state, "tool_finished", call, status="error", summary=msg[:300], duration_ms=0))
+                tool_runs.append(
+                    {
+                        "call_id": cid,
+                        "tool": name,
+                        "summary": summarize_call(name, args),
+                        "status": "error",
+                        "result_summary": msg[:160],
+                        "duration_ms": 0,
+                    }
+                )
+                msgs.append({"role": "tool", "tool_call_id": cid, "content": _json({"error": msg})[:12000]})
+        update: dict[str, Any] = {
+            "messages": msgs,
+            "tool_runs": tool_runs,
+            "consecutive_failures": failures,
+        }
+        if failures >= MAX_CONSECUTIVE_FAILURES:
+            update["error"] = f"连续工具调用失败过多（{failures} 次），已停止"
+        return Command(goto=("finalize" if update.get("error") else "think"), update=update)
+
     async def exec_node(state: AgentState) -> Command:
+        calls = _pending_calls(state)
+        if len(calls) > 1 and all(is_read_only(_call_name(c)) for c in calls) and all(_call_name(c) in RISK_LEVELS for c in calls):
+            return await _exec_many_readonly(state, calls)
         call = _pending_call(state)
         if call is None:  # pragma: no cover
             return Command(goto="finalize")

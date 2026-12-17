@@ -242,3 +242,22 @@ def test_sync_stream_connected_event() -> None:
             assert first is not None and first["type"] == "connected"
             assert first["device_id"] == "stream-dev"
             assert "devices" in first
+
+
+def test_ai_settings_shared_in_memory() -> None:
+    with client:
+        headers = _auth()
+        # 电脑端上报 BYOK 设置（存进程内共享缓存）
+        r = client.post(
+            "/api/v1/sync/ai-settings",
+            headers=headers,
+            json={"device_id": "pc-1", "base_url": "https://api.example.com/v1", "model": "m1", "api_key": "sk-secret"},
+        )
+        assert r.status_code == 200 and r.json()["available"] is True
+        # 手机端查询：只返回脱敏信息（不含 Key）
+        got = client.get("/api/v1/sync/ai-settings", headers=headers).json()
+        assert got["available"] is True and got["model"] == "m1"
+        assert "sk-secret" not in json.dumps(got)
+        # 缺字段 → 400
+        bad = client.post("/api/v1/sync/ai-settings", headers=headers, json={"device_id": "pc-1", "base_url": "", "model": "m", "api_key": "k"})
+        assert bad.status_code == 400

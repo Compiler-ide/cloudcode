@@ -83,3 +83,22 @@ class SyncPresenceRequest(BaseModel):
     file: str | None = Field(default=None, max_length=1024)
     device_name: str | None = Field(default=None, max_length=80)
     platform: str | None = Field(default=None, max_length=20)
+
+
+class SyncAiSettingsRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=64)
+    base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=120)
+    api_key: str = Field(default="", max_length=400)
+
+
+class AgentRunAdminRequest(BaseModel):
+    workspace_id: str
+    message: str = Field(min_length=1, max_length=8000)
+
+
+class FileRestoreRequest(BaseModel):
+    path: str
+    snapshot_id: str = Field(min_length=1, max_length=40)
+    device_id: str | None = Field(default=None, max_length=64)
+    device_name: str | None = Field(default=None, max_length=80)

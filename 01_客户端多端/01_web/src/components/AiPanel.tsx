@@ -9,7 +9,8 @@ import {
   Square,
   Wrench,
 } from 'lucide-react';
-import { streamAgentResume, streamAgentRun, streamChat } from '../api';
+import { getRunEvents, streamAgentResume, streamAgentRun, streamChat } from '../api';
+import { highlightCode } from '../hljs';
 import type { AgentApproval, AgentEvent, AiMessage, AiSettings } from '../types';
 import { AgentSteps, ApprovalCard, applyStepEvent, type AgentStep } from './AgentCard';
 
@@ -23,6 +24,7 @@ type Props = {
   onOpenSettings: () => void;
   onFilesChanged?: () => void;
   onRunCommand?: (command: string) => void;
+  sharedAi?: { available: boolean; model: string; base_url: string } | null;
 };
 
 function renderInline(text: string): ReactNode[] {
@@ -53,10 +55,13 @@ function MarkdownLite({ text }: { text: string }) {
           if (lines.length > 1 && lines[0] && /^[a-zA-Z0-9_+#.-]+$/.test(lines[0].trim())) {
             lang = lines.shift()!.trim();
           }
+          const code = lines.join('\n').replace(/\n$/, '');
+          const hlLang = lang === 'ts' || lang === 'tsx' ? 'javascript' : lang;
+          const html = highlightCode(code, hlLang);
           return (
             <pre key={index} className="code-block">
               {lang && <span className="code-lang">{lang}</span>}
-              <code>{lines.join('\n').replace(/\n$/, '')}</code>
+              <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
             </pre>
           );
         }
@@ -133,6 +138,7 @@ export default function AiPanel({
   onOpenSettings,
   onFilesChanged,
   onRunCommand,
+  sharedAi,
 }: Props) {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [input, setInput] = useState('');
@@ -177,6 +183,22 @@ export default function AiPanel({
       const convId = (evt as { conversation_id?: string }).conversation_id;
       if (convId) setConversationId(convId);
       if (evt.run_id) {
+        void getRunEvents(evt.run_id)
+          .then((res) => {
+            if (!res?.events?.length) return;
+            setMeta((prev) => {
+              const cur = prev[assistantId] || {};
+              let steps = cur.steps || [];
+              for (const e of res.events) {
+                if (e.type.startsWith('tool_') || e.type === 'approval_required') {
+                  const next = applyStepEvent(steps, e);
+                  if (next) steps = next;
+                }
+              }
+              return { ...prev, [assistantId]: { ...cur, steps } };
+            });
+          })
+          .catch(() => undefined);
         const runId = evt.run_id;
         setMeta((prev) => ({
           ...prev,
@@ -463,12 +485,15 @@ export default function AiPanel({
     setStreaming(false);
   };
 
-  const liveMode = Boolean(aiSettings.apiKey.trim()) || serverAiMode === 'live';
+  const liveMode =
+    Boolean(aiSettings.apiKey.trim()) || serverAiMode === 'live' || Boolean(sharedAi?.available);
   const modeLabel = aiSettings.apiKey.trim()
     ? `BYOK · ${aiSettings.model.trim() || serverModel || '自定义模型'}`
     : serverAiMode === 'live'
       ? `服务端模型 · ${serverModel}`
-      : '演示模式（未配置 Key）';
+      : sharedAi?.available
+        ? `账号共享 · ${sharedAi.model || '已配置'}`
+        : '演示模式（未配置 Key）';
   const agentEnabled = agentMode && liveMode;
   const suggestions = agentEnabled ? AGENT_SUGGESTIONS : SUGGESTIONS;
 

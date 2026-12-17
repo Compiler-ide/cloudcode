@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 # 仓库布局：<repo>/03_业务服务集群/01_core_api/app；容器布局：/app/app（无二级父目录）
 REPO_ROOT = BACKEND_DIR.parents[1] if len(BACKEND_DIR.parents) > 1 else BACKEND_DIR
-APP_VERSION = "0.0.5"
+APP_VERSION = "0.0.6"
 
 
 class Settings(BaseSettings):
@@ -38,16 +38,25 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.deepseek.com/v1"
     ai_api_key: str = ""
     ai_model: str = "deepseek-chat"
+    ai_max_tokens: int = 0  # 0 表示不传（由上游默认）
+
+    # 每工作区配额（v0.0.6）：文件数 / 总字节，0 表示不限制
+    workspace_max_files: int = 200
+    workspace_max_bytes: int = 20 * 1024 * 1024
 
     # Sandbox: auto | docker | local
     sandbox_provider: str = "auto"
     sandbox_image: str = "cloudcode-sandbox:latest"
+
+    # 管理后台（/admin）允许访问的邮箱，逗号分隔；为空时 local 环境允许演示账号
+    admin_emails: str = "demo@cloudcode.dev"
 
     cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
         "http://localhost:8000,http://127.0.0.1:8000"
     )
     frontend_dist: str = ""
+    mobile_web_dir: str = ""
 
     @property
     def sqlalchemy_url(self) -> str:
@@ -63,6 +72,12 @@ class Settings(BaseSettings):
     @property
     def workspaces_root(self) -> Path:
         return self.data_dir / "workspaces"
+
+    @property
+    def mobile_web_path(self) -> Path:
+        if self.mobile_web_dir:
+            return Path(self.mobile_web_dir)
+        return REPO_ROOT / "01_客户端多端" / "03_mobile" / "mobile-web"
 
     @property
     def frontend_dist_path(self) -> Path:

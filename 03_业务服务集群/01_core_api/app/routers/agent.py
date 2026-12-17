@@ -25,6 +25,7 @@ from ..models import AuditLog, ProjectEvent, User, Workspace
 from ..schemas import AgentResumeRequest, AgentRunRequest
 from ..services.agent.runtime import AgentRun, AgentRuntime
 from ..services.ai_providers import detect_provider
+from ..services.ai_settings import resolve_ai
 from ..services.files import workspace_root
 
 logger = logging.getLogger("cloudcode.agent")
@@ -62,13 +63,8 @@ async def _owned_workspace(session: AsyncSession, user: User, workspace_id: str)
     return ws
 
 
-def _resolve_upstream(request: Request) -> tuple[str, str, str]:
-    api_key = (request.headers.get("x-ai-api-key") or "").strip() or settings.ai_api_key.strip()
-    base_url = (
-        (request.headers.get("x-ai-base-url") or "").strip() or settings.ai_base_url
-    ).strip().rstrip("/")
-    model = (request.headers.get("x-ai-model") or "").strip() or settings.ai_model.strip()
-    return base_url, api_key, model
+def _resolve_upstream(request: Request, user_id: str | None = None) -> tuple[str, str, str]:
+    return resolve_ai(request, user_id)
 
 
 def _run_dict(run: AgentRun) -> dict:
@@ -83,6 +79,7 @@ def _run_dict(run: AgentRun) -> dict:
         "pending": run.pending,
         "tool_runs": state.get("tool_runs") or [],
         "messages": state.get("messages") or [],
+        "events": len(run.history),
         "created_at": run.created_at,
     }
 
@@ -126,7 +123,7 @@ async def create_run(
     session: AsyncSession = Depends(get_session),
 ):
     ws = await _owned_workspace(session, user, payload.workspace_id)
-    base_url, api_key, model = _resolve_upstream(request)
+    base_url, api_key, model = _resolve_upstream(request, user.id)
     if not api_key:
         raise HTTPException(
             status_code=400,
@@ -208,6 +205,15 @@ async def resume_run(
             yield chunk
 
     return StreamingResponse(generate(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(run_id: str, user: User = Depends(get_current_user)) -> dict:
+    """返回该 run 已产生的事件序列（用于刷新/断线后恢复时间线与审批卡）。"""
+    run = get_runtime().get_for(run_id, user.id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="运行不存在或已过期")
+    return {"run_id": run.run_id, "status": run.status, "events": run.history}
 
 
 @router.get("/runs/{run_id}")

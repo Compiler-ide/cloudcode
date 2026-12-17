@@ -284,3 +284,31 @@ def test_agent_system_status_reports_capability() -> None:
 def test_parse_sse_roundtrip() -> None:
     events = _parse_sse('data: {"type":"delta","text":"hi"}\n\ndata: {"type":"done"}\n\n')
     assert [e["type"] for e in events] == ["delta", "done"]
+
+
+async def test_parallel_readonly_tool_calls(tmp_path: Path) -> None:
+    """v0.0.6：同一轮多个只读 tool_call 一次批量执行。"""
+    (tmp_path / "a.txt").write_text("hello world\n", encoding="utf-8")
+    turn = LLMTurn(
+        content="",
+        tool_calls=[
+            {"id": "p1", "name": "read_file", "arguments": {"path": "a.txt"}},
+            {"id": "p2", "name": "code_stats", "arguments": {"text": "x=1\ny=2\n"}},
+            {"id": "p3", "name": "polish_text", "arguments": {"text": "  a  \n\n\nb  "}},
+        ],
+    )
+    graph, cfg, state = await _run([turn, LLMTurn(content="全部完成")], tmp_path, "t-parallel")
+    events: list[dict] = []
+
+    async def on_event(e: dict) -> None:
+        events.append(e)
+
+    result = await run_agent(graph, cfg, state, on_event)
+    assert result["status"] == "completed", result
+    started = [e for e in events if e["type"] == "tool_started"]
+    finished = [e for e in events if e["type"] == "tool_finished"]
+    assert len(started) == 3 and len(finished) == 3
+    assert all(e["status"] == "ok" for e in finished)
+    assert not any(e["type"] == "approval_required" for e in events)
+    tool_msgs = [m for m in result["state"]["messages"] if m.get("role") == "tool"]
+    assert len(tool_msgs) == 3

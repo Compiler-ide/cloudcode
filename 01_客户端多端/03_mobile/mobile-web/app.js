@@ -99,6 +99,15 @@ const state = {
   fileSaved: '',
   fileVersion: null,
   conflict: null,
+  aiAvailable: false,
+  aiModel: '',
+  aiOpen: false,
+  aiMessages: [], // {id, role, content}
+  aiInput: '',
+  aiStreaming: false,
+  aiConvLoadId: null,
+  changeCursor: null, // 增量拉取游标（ISO 时间）
+  aiStreamAbort: null,
   terminalOut: '',
   sheet: null, // new-file | new-dir | rename | confirm-delete | upload
   authMode: 'login',
@@ -173,6 +182,7 @@ async function onSyncEvent(evt) {
   if (evt.type === 'connected' && evt.devices) {
     state.devices = evt.devices;
     state.online = evt.devices.filter((d) => d.online).length;
+    if (state.projectId) void syncCatchUp(); // 首连/重连：增量补齐变更
     if (state.screen === 'project' || state.screen === 'projects') render();
     return;
   }
@@ -234,15 +244,55 @@ async function loadProjects() {
   }
   await loadWorkspaces();
 }
-async function loadProject(id) {
+async function loadProject(id, opts = {}) {
+  const since = opts.incremental ? state.changeCursor : null;
   const [tree, changes, proj] = await Promise.all([
     api(`/api/v1/workspaces/${id}/files/tree`),
-    api(`/api/v1/sync/projects/${id}/changes`),
+    api(`/api/v1/sync/projects/${id}/changes${since ? `?since=${encodeURIComponent(since)}` : ''}`),
     api(`/api/v1/workspaces/${id}`),
   ]);
   state.tree = tree.entries || [];
-  state.events = changes.events || [];
+  const events = changes.events || [];
+  if (opts.incremental && state.events.length) {
+    // 增量合并（按 id 去重，保持倒序）
+    const seen = new Set(state.events.map((e) => e.id));
+    const fresh = events.filter((e) => !seen.has(e.id));
+    state.events = [...fresh, ...state.events];
+  } else {
+    state.events = events;
+  }
+  if (events.length) state.changeCursor = events[0].created_at;
   state.project = proj;
+}
+
+/** 断线重连后补齐遗漏：增量拉取变更 + 刷新文件树（v0.0.6）。 */
+async function syncCatchUp() {
+  if (!state.projectId) return;
+  try {
+    await loadProject(state.projectId, { incremental: true });
+    if (state.screen === 'project') render();
+    if (state.screen === 'editor' && state.filePath) {
+      await refreshCurrentFile();
+    }
+  } catch { /* ignore */ }
+}
+
+async function refreshCurrentFile() {
+  if (!state.filePath || !state.projectId) return;
+  try {
+    const res = await api(`/api/v1/workspaces/${state.projectId}/files/content?path=${encodeURIComponent(state.filePath)}`);
+    if (res.version && state.fileVersion && res.version !== state.fileVersion) {
+      if (state.fileContent === state.fileSaved) {
+        state.fileContent = res.content;
+        state.fileSaved = res.content;
+        state.fileVersion = res.version;
+        state.conflict = null;
+      } else {
+        state.conflict = { path: state.filePath, version: res.version };
+      }
+      if (state.screen === 'editor') render();
+    }
+  } catch { /* ignore */ }
 }
 async function refreshTree() {
   if (!state.projectId) return;
@@ -425,6 +475,15 @@ function renderSoon() {
       el.textContent = state.terminalOut;
       el.scrollTop = el.scrollHeight;
     }
+    if (state.screen === 'ai') {
+      const sc = $('#ai-scroll', app);
+      if (sc) {
+        sc.innerHTML = state.aiMessages
+          .map((m) => `<div class="ai-msg ${m.role}"><div class="ai-bubble">${esc(m.content)}</div></div>`)
+          .join('');
+        sc.scrollTop = sc.scrollHeight;
+      }
+    }
   }, 80);
 }
 
@@ -479,6 +538,85 @@ async function createWorkspace(name, template) {
     await openProject(ws.id);
   } catch (e) {
     toast(e.message, 'error');
+  }
+}
+
+// ---------------- AI 对话（复用 /api/v1/ai/chat SSE；BYOK 由账号级共享缓存提供） ----------------
+async function initAi() {
+  try {
+    const res = await api('/api/v1/sync/ai-settings');
+    state.aiAvailable = Boolean(res.available);
+    state.aiModel = res.model || '';
+  } catch {
+    state.aiAvailable = false;
+  }
+}
+
+async function streamAiChat(text) {
+  const conv = state.aiConvId || null;
+  state.aiMessages.push({ id: `u-${Date.now()}`, role: 'user', content: text });
+  const assistant = { id: `a-${Date.now()}`, role: 'assistant', content: '' };
+  state.aiMessages.push(assistant);
+  state.aiStreaming = true;
+  const controller = new AbortController();
+  state.aiStreamAbort = controller;
+  render();
+  try {
+    const resp = await fetch(`${API_BASE}/api/v1/ai/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getToken()}`,
+        'X-Device-Id': deviceId(),
+      },
+      body: JSON.stringify({
+        workspace_id: state.projectId,
+        message: text,
+        conversation_id: conv,
+        context_path: state.filePath || undefined,
+        context_content: state.filePath && state.fileContent ? state.fileContent.slice(0, 8000) : undefined,
+      }),
+      signal: controller.signal,
+    });
+    if (resp.status === 401) throw new Error('登录已过期');
+    if (!resp.ok || !resp.body) throw new Error(`请求失败（${resp.status}）`);
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split('\n\n');
+      buf = parts.pop() || '';
+      for (const part of parts) {
+        const data = part.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+        if (!data) continue;
+        let evt;
+        try { evt = JSON.parse(data); } catch { continue; }
+        if (evt.type === 'meta' && evt.conversation_id) state.aiConvId = evt.conversation_id;
+        if (evt.type === 'delta') {
+          assistant.content += evt.text || '';
+          state.aiMessages = state.aiMessages.map((m) => (m.id === assistant.id ? assistant : m));
+          renderSoon();
+        }
+        if (evt.type === 'error') {
+          assistant.content += (assistant.content ? '\n\n' : '') + `> ⚠️ ${evt.message}`;
+          state.aiMessages = state.aiMessages.map((m) => (m.id === assistant.id ? assistant : m));
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      assistant.content += (assistant.content ? '\n\n' : '') + '（已停止生成）';
+    } else {
+      assistant.content += (assistant.content ? '\n\n' : '') + `> ⚠️ ${e.message || '发送失败'}`;
+    }
+  } finally {
+    state.aiStreaming = false;
+    state.aiStreamAbort = null;
+    state.aiMessages = state.aiMessages.map((m) => (m.id === assistant.id ? assistant : m));
+    render();
   }
 }
 
@@ -672,6 +810,7 @@ function viewProject() {
       </div>
       ${state.tab === 'files' ? `
       <div class="term-input-row">
+        <button class="btn soft xs" id="ai-open">🤖 AI</button>
         <button class="btn soft xs" id="new-file">＋ 文件</button>
         <button class="btn soft xs" id="new-dir">＋ 目录</button>
         <button class="btn soft xs" id="upload-btn">上传</button>
@@ -702,6 +841,7 @@ function viewProject() {
     renderSheet();
   }));
   $('#new-file', app)?.addEventListener('click', () => { state.sheet = { kind: 'new', isDir: false }; renderSheet(); });
+  $('#ai-open', app)?.addEventListener('click', () => { void openAi(); });
   $('#new-dir', app)?.addEventListener('click', () => { state.sheet = { kind: 'new', isDir: true }; renderSheet(); });
   $('#upload-btn', app)?.addEventListener('click', () => $('#file-input').click());
   $('#file-input', app)?.addEventListener('change', async (e) => {
@@ -724,6 +864,7 @@ function viewEditor() {
           <span class="path" title="${esc(state.filePath)}">${esc(state.filePath)}</span>
           <button class="btn xs ${dirty ? '' : 'ghost'}" id="save" ${dirty ? '' : 'disabled'}>保存</button>
           <button class="btn xs soft" id="run">▶ 运行</button>
+          <button class="btn xs ghost" id="ai-open-file">🤖</button>
         </div>
         ${state.conflict ? `
         <div class="sync-strip" style="background:rgba(227,179,65,.12);color:#f2d99a;flex-wrap:wrap">
@@ -746,8 +887,35 @@ function viewEditor() {
   });
   $('#save', app).onclick = () => void saveFile();
   $('#run', app).onclick = () => void runFile();
+  $('#ai-open-file', app)?.addEventListener('click', () => { void openAi(); });
   $('#reload-file', app)?.addEventListener('click', () => void reloadFile());
   $('#force-save', app)?.addEventListener('click', () => void saveFile(true));
+}
+
+function viewAi() {
+  const canUse = state.aiAvailable;
+  const msgs = state.aiMessages.length
+    ? state.aiMessages
+        .map(
+          (m) => `<div class="ai-msg ${m.role}"><div class="ai-bubble">${esc(m.content)}</div></div>`,
+        )
+        .join('')
+    : `<div class="empty">${canUse ? '向 AI 提问当前项目：解释代码、找 Bug、给出修改建议…' : 'AI 尚未配置：请在电脑/网页端「AI 设置」填写模型 Key（同账号手机端自动复用）'}</div>`;
+  return `
+    <div class="page">
+      <div class="topbar">
+        <button class="icon-btn" id="ai-back" title="返回">←</button>
+        <h2>AI 副驾驶</h2>
+        <span class="badge ${canUse ? 'online' : 'warn'}">${canUse ? `● ${esc(state.aiModel || '已配置')}` : '未配置 Key'}</span>
+        <button class="icon-btn" id="ai-new" title="新对话">＋</button>
+      </div>
+      <div class="content" id="ai-scroll" style="flex:1">${msgs}</div>
+      <div class="term-input-row">
+        <input class="input" id="ai-input" placeholder="${canUse ? '问 AI：解释当前文件…' : '请先在网页端配置模型 API Key'}" ${canUse && !state.aiStreaming ? '' : 'disabled'} />
+        <button class="btn ${state.aiStreaming ? 'danger' : ''}" id="ai-stop" style="${state.aiStreaming ? '' : 'display:none'}">停止</button>
+        <button class="btn" id="ai-send" style="${state.aiStreaming ? 'display:none' : ''}" ${canUse ? '' : 'disabled'}>发送</button>
+      </div>
+    </div>`;
 }
 
 function viewBoot() {
@@ -756,11 +924,24 @@ function viewBoot() {
 
 function render() {
   if (state.sheet) { renderSheet(); return; }
+  if (state.screen === 'ai') {
+    // 保存输入框内容
+    const el = $('.sheet-mask');
+    if (el) el.remove();
+    viewAi();
+    bindAiView();
+    const sc = $('#ai-scroll', app);
+    if (sc) sc.scrollTop = sc.scrollHeight;
+    const inp = $('#ai-input', app);
+    if (inp && document.activeElement !== inp) inp.focus();
+    return;
+  }
   if (state.screen === 'boot') return viewBoot();
   if (state.screen === 'auth') return viewAuth();
   if (state.screen === 'projects') return viewProjects();
   if (state.screen === 'project') return viewProject();
   if (state.screen === 'editor') return viewEditor();
+  if (state.screen === 'ai') return viewAi();
 }
 
 function renderSheet() {
@@ -821,6 +1002,51 @@ function renderSheet() {
   }
   app.appendChild(mask);
   mask.querySelector('#sheet-input')?.focus();
+}
+
+async function openAi() {
+  await initAi();
+  // 加载最近一次会话历史（同账号跨端共享对话记录）
+  if (!state.aiMessages.length) {
+    try {
+      const convs = await api(`/api/v1/ai/conversations?workspace_id=${encodeURIComponent(state.projectId)}`);
+      if (convs.length) {
+        state.aiConvId = convs[0].id;
+        const msgs = await api(`/api/v1/ai/conversations/${convs[0].id}/messages`);
+        state.aiMessages = msgs.map((m) => ({ id: m.id, role: m.role, content: m.content }));
+      }
+    } catch { /* ignore */ }
+  }
+  state.screen = 'ai';
+  render();
+}
+
+function stopAi() {
+  if (state.aiStreamAbort) {
+    try { state.aiStreamAbort.abort(); } catch { /* ignore */ }
+  }
+}
+
+function bindAiView() {
+  const back = $('#ai-back', app);
+  if (back) back.onclick = () => { state.screen = state.filePath ? 'editor' : 'project'; render(); };
+  const nw = $('#ai-new', app);
+  if (nw) nw.onclick = () => { state.aiMessages = []; state.aiConvId = null; render(); };
+  const input = $('#ai-input', app);
+  const send = $('#ai-send', app);
+  const stopBtn = $('#ai-stop', app);
+  if (stopBtn) stopBtn.onclick = () => stopAi();
+  const submit = () => {
+    const text = (input?.value || '').trim();
+    if (!text || state.aiStreaming) return;
+    void streamAiChat(text);
+  };
+  if (send) send.onclick = submit;
+  if (input) {
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+    };
+  }
 }
 
 // ---------------- 启动 ----------------
