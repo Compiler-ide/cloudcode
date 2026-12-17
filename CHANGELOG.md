@@ -26,6 +26,13 @@
   - 管理后台 `GET /api/v1/admin/stats`（`ADMIN_EMAILS` 白名单）+ `01_客户端多端/05_admin/` 页面（`/admin`）
 - **部署**：`backend.Dockerfile` 复制 `03_mobile/mobile-web`（`MOBILE_WEB_DIR`）；Compose 增加配额与 `AI_MAX_TOKENS`；Nginx 为 `/api/v1/sync/stream` 关缓冲并长超时、透传 `/mobile`
 - **依赖**：前端 `highlight.js`（MIT）用于 AI 面板代码块高亮（已登记技术来源矩阵）
+- **桌面端（Tauri 2 壳）可编译 + 可连接服务器**
+  - Rust 工具链（1.99.1 msvc）+ Tauri 2.13.1：`cargo check` / `cargo build` / `cargo build --release` 全部通过，产出 `cloudcode-desktop.exe`
+  - 修复：`icons/icon.png` RGB → RGBA（Tauri codegen 要求），同步重做 `icon.ico`；`Cargo.toml` 开启 `tauri` 的 `tray-icon` feature（托盘 API 需要）
+  - 新增桌面端服务器地址配置：`src/server.ts`（`apiUrl`/`wsUrl`/`isDesktopShell`），`App.tsx` 首次启动「连接 CloudCode 服务器」引导页 + 登录页「切换服务器」；`api.ts`/`sync.ts`/`IdeScreen`/`TerminalPanel` 所有 `fetch` 与 WebSocket 统一走基址解析
+  - 后端 `CORS_ORIGINS` 默认放行 Tauri origin（`http://tauri.localhost` / `https://tauri.localhost` / `tauri://localhost`）
+  - `02_desktop/README.md` 更新构建与连接服务器说明
+- **品牌图标**：深石板黑 `#0F172A` 单色底 + 白色云轮廓/`</>` 图形（源 `00_产品与架构设计/品牌/图标/cloudcode-icon-slate.png`）；同步替换网页端 `public/icon.png` 与 `dist/icon.png`、管理后台、手机端 `icon.png`、桌面端 RGBA `icons/icon.png` + 多尺寸 `icons/icon.ico`；新增手机端 `icon-192.png`/`icon-512.png`（manifest 按尺寸声明）与桌面托盘单色蒙版 `icons/tray.png`（`trayIcon.iconPath` 改指 `icons/tray.png`，适配 `iconAsTemplate`）
 
 ### 修复
 - `upload` 路由：配额校验前先缓冲全部文件，避免 `UploadFile` 二次读取为空
@@ -39,7 +46,7 @@
 ### 已知限制
 - 文件历史每文件最多 40 个快照（非 git 提交图）；账号级 BYOK 共享为进程内缓存（多实例需 Redis）
 - 管理后台仅统计页；手机端终端仍为单命令执行
-- 桌面端仍未编译（本机无 Rust）
+- 桌面端已编译通过，但未生成安装包（未装 Tauri CLI）；本地文件夹模式（v0.0.3）仍未实现
 
 ## [v0.0.5] — 2026-12-17 — 多端划分 + 账号级跨端同步（浏览器/桌面/手机）+ 开发框架复用规则
 

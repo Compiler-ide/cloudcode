@@ -190,3 +190,24 @@ def test_admin_stats_and_static() -> None:
         # 管理后台静态页面可访问
         assert client.get("/admin").status_code == 200
         assert client.get("/admin/admin.js").status_code == 200
+
+
+def test_cors_allows_tauri_desktop_origin() -> None:
+    """桌面端（Tauri 壳）跨域访问后端：默认 CORS 必须放行 tauri origin。"""
+    from app.config import settings
+
+    origins = settings.cors_list
+    assert "http://tauri.localhost" in origins
+    assert "https://tauri.localhost" in origins
+    assert "tauri://localhost" in origins
+    with client:
+        h = _auth()
+        r = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": "http://tauri.localhost",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert r.status_code in (200, 204), r.text
+        assert r.headers.get("access-control-allow-origin") in ("http://tauri.localhost", "*")

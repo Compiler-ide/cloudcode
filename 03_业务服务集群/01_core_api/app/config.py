@@ -53,7 +53,9 @@ class Settings(BaseSettings):
 
     cors_origins: str = (
         "http://localhost:5173,http://127.0.0.1:5173,"
-        "http://localhost:8000,http://127.0.0.1:8000"
+        "http://localhost:8000,http://127.0.0.1:8000,"
+        # Tauri 桌面壳 origin（v0.0.6：桌面端连接远端服务器时需要 CORS 放行）
+        "http://tauri.localhost,https://tauri.localhost,tauri://localhost"
     )
     frontend_dist: str = ""
     mobile_web_dir: str = ""

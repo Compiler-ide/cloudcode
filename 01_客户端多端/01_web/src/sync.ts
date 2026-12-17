@@ -1,6 +1,7 @@
 // 账号级多端同步客户端（v0.0.5）：SSE 订阅 + 断线重连 + 心跳
 import { getToken } from './api';
 import { getDeviceId, getDeviceName, detectPlatform } from './device';
+import { apiUrl } from './server';
 
 export type SyncEvent = {
   type: string;
@@ -52,7 +53,7 @@ export function startSync(options: Options): () => void {
 
   const ping = () => {
     if (stopped) return;
-    void fetch('/api/v1/sync/presence', {
+    void fetch(apiUrl('/api/v1/sync/presence'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -77,7 +78,7 @@ export function startSync(options: Options): () => void {
     });
     if (options.workspaceId) params.set('workspace_id', options.workspaceId);
     try {
-      const resp = await fetch(`/api/v1/sync/stream?${params.toString()}`, {
+      const resp = await fetch(apiUrl(`/api/v1/sync/stream?${params.toString()}`), {
         headers: { Authorization: `Bearer ${getToken() || ''}` },
         signal: controller.signal,
       });
@@ -128,7 +129,7 @@ export function startSync(options: Options): () => void {
 
   const refreshDevices = async () => {
     try {
-      const resp = await fetch('/api/v1/sync/devices', {
+      const resp = await fetch(apiUrl('/api/v1/sync/devices'), {
         headers: { Authorization: `Bearer ${getToken() || ''}` },
       });
       if (!resp.ok) return;

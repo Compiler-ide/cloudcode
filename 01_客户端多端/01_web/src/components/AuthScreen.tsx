@@ -15,7 +15,13 @@ import {
 import { login, register, systemStatus, type AuthPayload } from '../api';
 import type { SystemStatus } from '../types';
 
-export default function AuthScreen({ onAuth }: { onAuth: (p: AuthPayload) => void }) {
+export default function AuthScreen({
+  onAuth,
+  onChangeServer,
+}: {
+  onAuth: (p: AuthPayload) => void;
+  onChangeServer?: () => void;
+}) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -326,13 +332,18 @@ export default function AuthScreen({ onAuth }: { onAuth: (p: AuthPayload) => voi
           )}
 
           <div className="auth-foot">
-            <span>CloudCode v{status?.version || '0.0.3'} · Preview</span>
+            <span>CloudCode v{status?.version || '0.0.6'} · Preview</span>
             <span>{status?.env === 'production' ? '生产环境' : '本地演示环境'}</span>
+            {onChangeServer && (
+              <button type="button" className="auth-server-link" onClick={onChangeServer}>
+                切换服务器
+              </button>
+            )}
           </div>
         </section>
       </div>
 
-      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v0.0.3 预览版</div>
+      <div className="auth-copyright">CloudCode · 云端 VS Code 工作台 · v{status?.version || '0.0.6'} 预览版</div>
     </div>
   );
 }

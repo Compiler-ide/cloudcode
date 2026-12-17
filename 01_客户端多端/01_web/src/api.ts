@@ -1,4 +1,5 @@
 import { getDeviceId, getDeviceName } from './device';
+import { apiUrl } from './server';
 import type {
   AiModelsResult,
   AiProvider,
@@ -76,7 +77,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(apiUrl(path), { ...init, headers });
   if (resp.status === 401) {
     window.dispatchEvent(new CustomEvent('cloudcode:unauthorized'));
     throw new ApiError(await parseError(resp), 401);
@@ -178,7 +179,7 @@ export async function downloadEntry(wsId: string, path: string): Promise<void> {
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const resp = await fetch(
-    `/api/v1/workspaces/${wsId}/files/download?path=${encodeURIComponent(path)}`,
+    apiUrl(`/api/v1/workspaces/${wsId}/files/download?path=${encodeURIComponent(path)}`),
     { headers },
   );
   if (!resp.ok) throw new ApiError(await parseError(resp), resp.status);
@@ -271,7 +272,7 @@ export async function streamChat(
   if (token) headers.Authorization = `Bearer ${token}`;
   Object.assign(headers, byokHeaders(aiSettings));
 
-  const resp = await fetch('/api/v1/ai/chat', {
+  const resp = await fetch(apiUrl('/api/v1/ai/chat'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -363,7 +364,7 @@ export async function streamAgentRun(
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   Object.assign(headers, byokHeaders(aiSettings));
-  const resp = await fetch('/api/v1/agent/runs', {
+  const resp = await fetch(apiUrl('/api/v1/agent/runs'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -382,7 +383,7 @@ export async function streamAgentResume(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const resp = await fetch(`/api/v1/agent/runs/${encodeURIComponent(runId)}/resume`, {
+  const resp = await fetch(apiUrl(`/api/v1/agent/runs/${encodeURIComponent(runId)}/resume`), {
     method: 'POST',
     headers,
     body: JSON.stringify({ approve, call_id: callId || undefined }),

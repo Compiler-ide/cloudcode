@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { getToken } from '../api';
+import { wsUrl } from '../server';
 
 export type TerminalHandle = {
   run: (command: string) => boolean;
@@ -165,8 +166,7 @@ const TerminalPanel = forwardRef<TerminalHandle, Props>(function TerminalPanel(
     const connect = () => {
       if (disposedRef.current) return;
       const token = getToken() || '';
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const url = `${proto}://${window.location.host}/ws/terminal/${workspaceId}?token=${encodeURIComponent(token)}`;
+      const url = wsUrl(`/ws/terminal/${workspaceId}?token=${encodeURIComponent(token)}`);
       const ws = new WebSocket(url);
       wsRef.current = ws;
 

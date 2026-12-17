@@ -44,6 +44,7 @@ import {
   systemStatus,
   uploadFiles,
 } from '../api';
+import { apiUrl, wsUrl } from '../server';
 import type {
   AiSettings,
   OpenTab,
@@ -389,7 +390,7 @@ export default function IdeScreen({
   useEffect(() => {
     if (syncStatus !== 'connected') return;
     const timer = window.setTimeout(() => {
-      void fetch('/api/v1/sync/presence', {
+      void fetch(apiUrl('/api/v1/sync/presence'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -650,9 +651,8 @@ export default function IdeScreen({
     try {
       const wsId = workspace.id;
       const probe = await new Promise<string>((resolve) => {
-        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const token = localStorage.getItem('cloudcode_token') || '';
-        const sock = new WebSocket(`${proto}://${location.host}/ws/terminal/${wsId}?token=${encodeURIComponent(token)}`);
+        const sock = new WebSocket(wsUrl(`/ws/terminal/${wsId}?token=${encodeURIComponent(token)}`));
         let out = '';
         const timer = window.setTimeout(() => { try { sock.close(); } catch { /* ignore */ } resolve(''); }, 4000);
         sock.onopen = () => sock.send(JSON.stringify({ type: 'command', command: 'command -v gcc || command -v clang || echo NO_COMPILER' }));
