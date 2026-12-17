@@ -10,11 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .cache import build_cache
-from .config import APP_VERSION, settings
+from .config import APP_VERSION, REPO_ROOT, settings
 from .db import engine, init_db
 from .gateway import register_gateway
 from .routers import agent as agent_router
-from .routers import ai, auth, files, system, terminal, workspaces
+from .routers import ai, auth, files, sync as sync_router, system, terminal, workspaces
 from .seed import seed_demo
 from .services.sandbox import build_sandbox
 
@@ -79,6 +79,22 @@ app.include_router(files.router)
 app.include_router(ai.router)
 app.include_router(agent_router.router)
 app.include_router(terminal.router)
+app.include_router(sync_router.router)
+
+
+# ---- 手机端 H5（零构建：由仓库 01_客户端多端/03_mobile/mobile-web 直接托管，可单独 /mobile 访问） ----
+MOBILE_WEB_DIST: Path = REPO_ROOT / "01_客户端多端" / "03_mobile" / "mobile-web"
+if MOBILE_WEB_DIST.exists():
+    @app.get("/mobile", include_in_schema=False)
+    async def mobile_index() -> FileResponse:
+        return FileResponse(MOBILE_WEB_DIST / "index.html")
+
+    @app.get("/mobile/{filename:path}", include_in_schema=False)
+    async def mobile_files(filename: str) -> FileResponse:
+        target = (MOBILE_WEB_DIST / filename).resolve()
+        if target.is_file() and MOBILE_WEB_DIST.resolve() in target.parents:
+            return FileResponse(target)
+        raise HTTPException(status_code=404, detail="Not Found")
 
 
 # ---- Serve the built SPA (single-origin preview & production) ----

@@ -2,6 +2,47 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.5] — 2026-12-17 — 多端划分 + 账号级跨端同步（浏览器/桌面/手机）+ 开发框架复用规则
+
+### 新增
+- **多端划分与对应实现**
+  - 浏览器端 `01_客户端多端/01_web`（主端，全功能 IDE + 同步）
+  - 手机端 `01_客户端多端/03_mobile/mobile-web`：零构建 H5（`index.html`/`app.js`/`styles.css`/`manifest.webmanifest`/`sw.js`），由后端 `/mobile` 托管；登录、项目列表、文件/变更记录/在线设备、编辑（带版本）、运行（复用终端 WS）、上传、新建
+  - 桌面端 `01_客户端多端/02_desktop`（Tauri 2 壳，`src-tauri/`：Cargo.toml / tauri.conf.json / src/main.rs / icons）：加载同一份 `01_web/dist`，原生托盘、关闭到托盘、deep-link `cloudcode://`；本机无 Rust 工具链未编译
+  - 共享约定 `01_客户端多端/06_shared/README.md`
+- **账号级多端同步（后端）**
+  - `app/services/sync.py`：`SyncHub` 账号级事件总线（订阅队列、回显 origin、队列上限、设备在线/超时、心跳）；`file_version()` 内容哈希
+  - `app/routers/sync.py`：`GET /api/v1/sync/stream`（SSE，`?token=` 或 Bearer）、`POST /api/v1/sync/presence`、`GET /api/v1/sync/devices|status`、`GET /api/v1/sync/projects`、`GET /api/v1/sync/projects/{id}/changes?since=`（增量）
+  - 新表 `project_events`（"项目记录"）：文件写/建/改/删/传、`ai.chat`、`agent.run` 落库；工作区删除时清理
+  - 文件写操作广播：`file.updated / created / renamed / deleted / uploaded`；工作区：`workspace.created / renamed / deleted`
+  - 文件版本乐观锁：`GET /files/content` 返回 `version`；`PUT /files/content` 支持 `expected_version`，不匹配返回 **409**（含 `current_version`）
+  - 所有写请求识别 `X-Device-Id` / `X-Device-Name` 头（`encodeURIComponent` 编码）用于审计与回显抑制
+  - 限流：`/sync/presence` 240 次/分
+- **多端同步（前端）**
+  - `src/device.ts`：设备 ID / 平台识别（web|desktop|mobile）/ 设备名；`src/sync.ts`：SSE 客户端（断线指数退避重连 + 20s 心跳）
+  - `IdeScreen`：顶部"同步条"（在线设备列表 + 本机标记）、状态栏"多端同步 · n 台在线"、远端更新提示条、冲突条（载入最新 / 覆盖保存 / 暂不处理）；本地干净自动刷新标签，未保存时提示冲突；文件树随事件自动刷新
+  - `Dashboard`：右上角在线端数；工作区卡片显示文件数/变更数/在线端数/最近变更
+  - `api.ts`：`X-Device-Id` 自动注入、`readFile` 返回 `version`、`saveFile` 支持 `expectedVersion`
+- **开发框架**：`06_开发框架/01_分层开发与工程结构.md` 新增 §7 **技术选型与复用优先（硬规则）**：仓库内可复用 → 开源库/SDK/标准协议 → 平台内置能力 → 才自研；附落库要求、常见误判、示例；§8 多端与同步约定
+- **文档**：`04_接口契约/05_多端同步与设备协议_v0.0.5.md`、`openapi_v0.0.5.json`；`02_技术来源矩阵` 增加 0601/0801/同步行
+
+### 修复（同步过程中暴露）
+- `services/files.record_file_meta`：同一会话内对同一路径连续记录会触发 `(workspace_id, path)` 唯一约束；改为批量 `DELETE ... + flush`
+- `services/files.rename_entry`：工作区根目录下重命名拼出 `"/name"` 被判为绝对路径 400；新增 `_join_rel` 修复
+- `routers/files` 删除/改名/上传/创建均加入 `X-Device-Id` 头与广播
+
+### 验证
+- 后端 `uv run python -m pytest` → **31 passed**（新增 `tests/test_sync.py` 8 项）
+- 真实 uvicorn 端到端：电脑端 + 手机端同账号并发订阅 SSE；电脑保存 → 手机收到 `file.updated` 并看到同一内容；手机旧版本保存 → 409；手机基于最新版本保存 → 电脑收到 `file.updated`；`/sync/projects` 与 `/sync/devices` 一致
+- 前端 `npx tsc --noEmit` → 0 error；`vite build` 成功；`/mobile`（index/app.js/manifest）均 200
+- 版本统一：`VERSION=0.0.5`、`APP_VERSION`、`User-Agent: CloudCode/0.0.5`、`pyproject.toml`、`uv.lock`、`tauri.conf.json`、`Cargo.toml`
+
+### 已知限制
+- `SyncHub` 与 `AgentRuntime` 为进程内单实例实现；多实例需 Redis Pub/Sub + Postgres saver
+- 未做字符级实时协同（同文件同时编辑靠版本冲突兜底）；Yjs 保留 v0.1 备选
+- 桌面端源码就绪但本机无 Rust 工具链未编译；`updater` 未启用
+- 手机端暂未接入 AI 面板/Agent
+
 ## [v0.0.4] — 2026-12-17 — Agent 工具调用（LangGraph）+ 人工确认
 
 ### 新增

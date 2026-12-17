@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from ..db import get_session
 from ..deps import get_current_user
-from ..models import AuditLog, User, Workspace
+from ..models import AuditLog, ProjectEvent, User, Workspace
 from ..schemas import AgentResumeRequest, AgentRunRequest
 from ..services.agent.runtime import AgentRun, AgentRuntime
 from ..services.ai_providers import detect_provider
@@ -154,6 +154,18 @@ async def create_run(
             detail=f"run={run.run_id} model={model} provider={detect_provider(base_url)}",
         )
     )
+    try:
+        session.add(
+            ProjectEvent(
+                workspace_id=ws.id,
+                user_id=user.id,
+                event_type="agent.run",
+                summary="Agent：" + payload.message.strip().splitlines()[0][:80],
+                path=payload.context_path or "",
+            )
+        )
+    except Exception:  # noqa: BLE001
+        pass
     await session.commit()
 
     async def generate() -> AsyncGenerator[str, None]:

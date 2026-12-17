@@ -38,6 +38,7 @@ class WorkspaceRename(BaseModel):
 class FileWriteRequest(BaseModel):
     path: str
     content: str = ""
+    expected_version: str | None = None
 
 
 class FileCreateRequest(BaseModel):
@@ -74,3 +75,11 @@ class AgentRunRequest(BaseModel):
 class AgentResumeRequest(BaseModel):
     approve: bool
     call_id: str | None = None
+
+
+class SyncPresenceRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=64)
+    workspace_id: str | None = Field(default=None, max_length=32)
+    file: str | None = Field(default=None, max_length=1024)
+    device_name: str | None = Field(default=None, max_length=80)
+    platform: str | None = Field(default=None, max_length=20)

@@ -51,9 +51,11 @@ import type {
   User,
   Workspace,
 } from '../types';
+import { startSync, type SyncDevice, type SyncEvent } from '../sync';
 import AiPanel from './AiPanel';
 import FileTree from './FileTree';
 import TerminalPanel, { type TerminalHandle } from './TerminalPanel';
+import SyncRibbon from './SyncRibbon';
 import { AiSettingsModal, ConfirmDialog, InputDialog } from './Modals';
 
 const TEMPLATE_LABEL: Record<string, string> = {
@@ -148,6 +150,11 @@ export default function IdeScreen({
   const [deleteTarget, setDeleteTarget] = useState<TreeNode | null>(null);
   const [dragging, setDragging] = useState(false);
   const [termConnected, setTermConnected] = useState(false);
+  // ---- 多端同步（v0.0.5） ----
+  const [devices, setDevices] = useState<SyncDevice[]>([]);
+  const [syncStatus, setSyncStatus] = useState<'connected' | 'reconnecting' | 'offline'>('offline');
+  const [remoteUpdate, setRemoteUpdate] = useState<{ path: string; device: string; version?: string } | null>(null);
+  const [conflict, setConflict] = useState<{ path: string; currentVersion?: string } | null>(null);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -208,6 +215,7 @@ export default function IdeScreen({
           content: res.content,
           savedContent: res.content,
           language: languageForPath(path),
+          version: res.version,
         };
         setTabs((prev) => (prev.some((t) => t.path === path) ? prev : [...prev, newTab]));
         setActivePath(path);
@@ -218,22 +226,46 @@ export default function IdeScreen({
     [workspace.id, pushToast],
   );
 
-  const saveActive = useCallback(async () => {
-    const tab = activeTabRef.current;
-    if (!tab || tab.content === tab.savedContent) return;
-    setSaving(true);
-    try {
-      await saveFile(workspace.id, tab.path, tab.content);
-      setTabs((prev) =>
-        prev.map((t) => (t.path === tab.path ? { ...t, savedContent: tab.content } : t)),
-      );
-      pushToast('文件已保存', 'success');
-    } catch (err: unknown) {
-      pushToast(errorMsg(err, '保存失败'), 'error');
-    } finally {
-      setSaving(false);
-    }
-  }, [workspace.id, pushToast]);
+  /** 保存当前标签；force=true 时不带版本号（冲突后用户选择覆盖）。 */
+  const saveActive = useCallback(
+    async (opts?: { force?: boolean }) => {
+      const tab = activeTabRef.current;
+      if (!tab) return;
+      if (tab.content === tab.savedContent && !opts?.force) return;
+      setSaving(true);
+      try {
+        const res = await saveFile(workspace.id, tab.path, tab.content, opts?.force ? null : tab.version);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === tab.path
+              ? { ...t, savedContent: tab.content, version: res.version }
+              : t,
+          ),
+        );
+        setConflict(null);
+        pushToast('文件已保存（已同步到其他设备）', 'success');
+      } catch (err: unknown) {
+        const e = err as { status?: number; message?: string; detail?: unknown };
+        if (e?.status === 409) {
+          // 版本冲突：提示用户选择"载入最新"或"覆盖保存"
+          let currentVersion: string | undefined;
+          try {
+            const d = typeof e.message === 'string' ? JSON.parse(e.message) : null;
+            currentVersion = d?.current_version;
+          } catch {
+            /* ignore */
+          }
+          setConflict({ path: tab.path, currentVersion });
+          pushToast('该文件已被其他设备修改，请处理版本冲突', 'error');
+        } else {
+          pushToast(errorMsg(err, '保存失败'), 'error');
+        }
+      } finally {
+        setSaving(false);
+      }
+    },
+    [workspace.id, pushToast],
+  );
 
   const saveActiveRef = useRef(saveActive);
   saveActiveRef.current = saveActive;
@@ -250,6 +282,92 @@ export default function IdeScreen({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+
+  // ---- 多端同步：订阅账号级 SSE ----
+  const refreshTreeRef = useRef<() => Promise<void>>(async () => undefined);
+  refreshTreeRef.current = refreshTree;
+
+  const applyRemoteFile = useCallback(async (path: string) => {
+    try {
+      const res = await readFile(workspace.id, path);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === path
+            ? { ...t, content: res.content, savedContent: res.content, version: res.version }
+            : t,
+        ),
+      );
+      setRemoteUpdate(null);
+      setConflict(null);
+      pushToast(`已载入其他设备的最新版本：${path}`, 'success');
+    } catch (err: unknown) {
+      pushToast(errorMsg(err, '载入失败'), 'error');
+    }
+  }, [workspace.id, pushToast]);
+
+  useEffect(() => {
+    const stop = startSync({
+      workspaceId: workspace.id,
+      onDevices: (list) => setDevices(list),
+      onStatus: (s) => setSyncStatus(s),
+      onEvent: (evt: SyncEvent) => {
+        const payload = (evt.payload || {}) as Record<string, unknown>;
+        // 事件按 "workspace_id" 过滤：只处理当前工作区（workspace.* 除外）
+        const wsId = String(payload.workspace_id || '');
+        if (evt.type.startsWith('device.')) return; // 在线设备由 onDevices 刷新
+        if (evt.type === 'workspace.created' || evt.type === 'workspace.deleted') return;
+        if (wsId && wsId !== workspace.id) return;
+        if (evt.type === 'file.updated') {
+          const path = String(payload.path || '');
+          if (!path) return;
+          // 本机保存的 echo：忽略（origin 与版本一致）
+          const tab = tabsRef.current.find((t) => t.path === path);
+          if (!tab) {
+            setRemoteUpdate({ path, device: String(payload.device_name || '其他设备') });
+            return;
+          }
+          if (tab.version && tab.version === payload.version) return;
+          if (tab.content !== tab.savedContent) {
+            // 本地有未保存修改：提示冲突，让用户决定
+            setRemoteUpdate({ path, device: String(payload.device_name || '其他设备'), version: String(payload.version || '') });
+            setConflict({ path, currentVersion: String(payload.version || '') });
+            return;
+          }
+          // 本地干净：静默刷新标签内容
+          void applyRemoteFile(path);
+          return;
+        }
+        if (evt.type === 'file.created' || evt.type === 'file.uploaded' || evt.type === 'file.deleted' || evt.type === 'file.renamed') {
+          void refreshTreeRef.current();
+          if (evt.type === 'file.deleted' || evt.type === 'file.renamed') {
+            const paths = evt.type === 'file.deleted' ? [String(payload.path || '')] : [String(payload.old_path || '')];
+            setTabs((prev) => prev.filter((t) => !paths.includes(t.path)));
+          }
+        }
+      },
+    });
+    return stop;
+  }, [workspace.id, applyRemoteFile]);
+
+  // 打开/切换文件时上报 presence（让其他设备看到"正在看哪个文件"）
+  useEffect(() => {
+    if (syncStatus !== 'connected') return;
+    const timer = window.setTimeout(() => {
+      void fetch('/api/v1/sync/presence', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('cloudcode_token') || ''}`,
+        },
+        body: JSON.stringify({
+          device_id: localStorage.getItem('cloudcode_device_id') || '',
+          workspace_id: workspace.id,
+          file: activePath || undefined,
+        }),
+      }).catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [activePath, workspace.id, syncStatus]);
 
   // 有未保存修改时离开提醒
   const hasDirty = tabs.some((t) => t.content !== t.savedContent);
@@ -511,6 +629,25 @@ export default function IdeScreen({
       </header>
 
       <div className="ide-body">
+        <SyncRibbon
+          devices={devices}
+          status={syncStatus}
+          remoteUpdate={remoteUpdate}
+          conflict={conflict}
+          onReloadRemote={() => {
+            const target = conflict?.path || remoteUpdate?.path;
+            if (target) void applyRemoteFile(target);
+          }}
+          onForceSave={() => {
+            setConflict(null);
+            setRemoteUpdate(null);
+            void saveActiveRef.current({ force: true });
+          }}
+          onDismissConflict={() => {
+            setConflict(null);
+            setRemoteUpdate(null);
+          }}
+        />
         <nav className="activity-bar" aria-label="活动栏">
           <button
             className={`activity-btn ${sidebarOpen ? 'active' : ''}`}
@@ -861,6 +998,17 @@ export default function IdeScreen({
             {termConnected ? '已连接' : '连接中'}
           </span>
           {activeTab && <span className="sb-item">{activeTab.language}</span>}
+          <span
+            className={`sb-item ${syncStatus === 'connected' ? 'ok' : 'warn'}`}
+            title="同账号多端同步通道"
+          >
+            <i className={`conn-dot ${syncStatus === 'connected' ? 'on' : ''}`} />
+            {syncStatus === 'connected'
+              ? `多端同步 · ${devices.filter((d) => d.online).length} 台在线`
+              : syncStatus === 'reconnecting'
+                ? '多端同步重连中…'
+                : '多端同步离线'}
+          </span>
         </div>
         <div className="sb-right">
           {activeTab && (

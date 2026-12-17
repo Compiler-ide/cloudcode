@@ -20,11 +20,13 @@ import {
 import {
   createWorkspace,
   deleteWorkspace,
+  listSyncProjects,
   listWorkspaces,
   systemStatus,
 } from '../api';
+import { startSync, type SyncEvent } from '../sync';
 import { ConfirmDialog, Modal } from './Modals';
-import type { SystemStatus, TemplateKey, User, Workspace } from '../types';
+import type { SystemStatus, SyncProject, TemplateKey, User, Workspace } from '../types';
 
 const TEMPLATE_INFO: Record<
   string,
@@ -186,6 +188,8 @@ export default function Dashboard({
   const [modalOpen, setModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Workspace | null>(null);
   const [busyId, setBusyId] = useState('');
+  const [syncProjects, setSyncProjects] = useState<SyncProject[]>([]);
+  const [onlineDevices, setOnlineDevices] = useState(0);
 
   const load = async () => {
     setLoading(true);
@@ -194,6 +198,15 @@ export default function Dashboard({
       const [list, st] = await Promise.all([listWorkspaces(), systemStatus()]);
       setWorkspaces(list);
       setStatus(st);
+      try {
+        const sp = await listSyncProjects();
+        setSyncProjects(sp);
+        setOnlineDevices(
+          sp.reduce((max, p) => Math.max(max, p.online_devices || 0), 0),
+        );
+      } catch {
+        /* 同步概览失败不影响主列表 */
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : '加载工作区失败');
     } finally {
@@ -203,6 +216,19 @@ export default function Dashboard({
 
   useEffect(() => {
     void load();
+  }, []);
+
+  // 多端同步：工作台实时感知其他设备的创建/删除/改动（账号级 SSE）
+  useEffect(() => {
+    const stop = startSync({
+      onDevices: (list) => setOnlineDevices(list.filter((d) => d.online).length),
+      onEvent: (evt: SyncEvent) => {
+        if (evt.type === 'workspace.created' || evt.type === 'workspace.deleted' || evt.type === 'workspace.renamed') {
+          void load();
+        }
+      },
+    });
+    return stop;
   }, []);
 
   const handleCreate = async (name: string, template: TemplateKey) => {
@@ -286,6 +312,9 @@ export default function Dashboard({
             <span className="user-name">{user.name}</span>
             <span className="user-mail">{user.email}</span>
           </span>
+          <span className="sync-pill" title="同账号在线设备（多端同步）">
+            <i className="conn-dot on" /> {onlineDevices} 台设备在线
+          </span>
           <button className="btn btn-ghost btn-sm" onClick={onLogout}>
             <LogOut size={15} /> 退出
           </button>
@@ -354,6 +383,30 @@ export default function Dashboard({
                       <Clock size={12} /> {relativeTime(ws.updated_at)}
                     </span>
                   </div>
+                  {(() => {
+                    const sp = syncProjects.find((p) => p.id === ws.id);
+                    if (!sp) return null;
+                    return (
+                      <div className="ws-sync-meta">
+                        <span title="文件数">
+                          <FileText size={11} /> {sp.files} 文件
+                        </span>
+                        <span title="项目变更记录数">
+                          <Clock size={11} /> {sp.event_count} 条变更
+                        </span>
+                        {sp.online_devices > 0 && (
+                          <span className="online" title="正在此项目中的在线设备">
+                            <i className="conn-dot on" /> {sp.online_devices} 端在线
+                          </span>
+                        )}
+                        {sp.latest_event && (
+                          <span className="latest ellipsis" title={sp.latest_event.summary}>
+                            {sp.latest_event.summary}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="ws-actions">
                     <button className="btn btn-primary btn-sm" onClick={() => onOpen(ws)}>
                       打开工作区 <ArrowRight size={14} />

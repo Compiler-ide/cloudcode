@@ -2,15 +2,17 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
 from ..deps import get_owned_workspace
-from ..models import Workspace
+from ..models import ProjectEvent, Workspace
 from ..schemas import FileCreateRequest, FileRenameRequest, FileWriteRequest
 from ..services.audit import add_audit
+from ..services.sync import file_version as _file_version
+from ..services.sync import get_hub as _get_hub
 from ..services.files import (
     FileServiceError,
     build_tree,
@@ -31,6 +33,51 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/files", tags=["file
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
+async def _record_event(
+    session: AsyncSession,
+    ws: Workspace,
+    event_type: str,
+    summary: str,
+    path: str = "",
+    device_id: str = "",
+    device_name: str = "",
+) -> None:
+    """落库项目变更流水（跨端"项目记录"）。失败不阻断主流程。"""
+    try:
+        session.add(
+            ProjectEvent(
+                workspace_id=ws.id,
+                user_id=ws.user_id,
+                event_type=event_type,
+                summary=summary[:300],
+                path=path[:1024],
+                device_id=device_id[:40],
+                device_name=device_name[:80],
+            )
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _broadcast(
+    ws: Workspace,
+    event_type: str,
+    payload: dict,
+    device_id: str = "",
+    device_name: str = "",
+) -> None:
+    """向账号下其他设备广播（含发起端，发起端按 origin 去重）。"""
+    try:
+        await _get_hub().publish(
+            ws.user_id,
+            event_type,
+            {**payload, "workspace_id": ws.id, "workspace_name": ws.name, "device_name": device_name},
+            origin_device_id=device_id,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _fail(exc: FileServiceError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.message)
 
@@ -47,7 +94,8 @@ async def content(path: str, ws: Workspace = Depends(get_owned_workspace)) -> di
     root = workspace_root(ws.id)
     try:
         text = read_text(root, path)
-        return {"path": normalize_rel(path), "content": text}
+        rel = normalize_rel(path)
+        return {"path": rel, "content": text, "version": _file_version(root, rel)}
     except FileServiceError as exc:
         raise _fail(exc) from exc
 
@@ -57,13 +105,36 @@ async def save_content(
     payload: FileWriteRequest,
     ws: Workspace = Depends(get_owned_workspace),
     session: AsyncSession = Depends(get_session),
+    x_device_id: str | None = Header(default=None),
+    x_device_name: str | None = Header(default=None),
 ) -> dict:
     root = workspace_root(ws.id)
+    rel = normalize_rel(payload.path)
+    current = _file_version(root, rel)
+    if payload.expected_version is not None and payload.expected_version != current:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "文件已被其他设备修改，请重新加载后再保存",
+                "path": rel,
+                "current_version": current,
+            },
+        )
     try:
         info = write_text(root, payload.path, payload.content)
         await record_file_meta(session, ws.id, root, info["path"])
         add_audit(session, "file.write", user_id=ws.user_id, workspace_id=ws.id, detail=info["path"])
+        await _record_event(
+            session, ws, "file.write", f"保存 {info['path']}", info["path"],
+            x_device_id or "", x_device_name or "",
+        )
         await session.commit()
+        info["version"] = _file_version(root, rel)
+        await _broadcast(
+            ws, "file.updated",
+            {"path": rel, "version": info["version"], "device_name": x_device_name or ""},
+            x_device_id or "", x_device_name or "",
+        )
         return info
     except FileServiceError as exc:
         await session.rollback()
@@ -75,13 +146,17 @@ async def create(
     payload: FileCreateRequest,
     ws: Workspace = Depends(get_owned_workspace),
     session: AsyncSession = Depends(get_session),
+    x_device_id: str | None = Header(default=None),
+    x_device_name: str | None = Header(default=None),
 ) -> dict:
     root = workspace_root(ws.id)
     try:
         info = create_entry(root, payload.path, payload.is_dir)
         await record_file_meta(session, ws.id, root, info["path"])
         add_audit(session, "file.create", user_id=ws.user_id, workspace_id=ws.id, detail=info["path"])
+        await _record_event(session, ws, "file.create", f"新建 {'目录' if payload.is_dir else '文件'} {info['path']}", info["path"], x_device_id or "", x_device_name or "")
         await session.commit()
+        await _broadcast(ws, "file.created", {"path": info["path"], "is_dir": info["is_dir"]}, x_device_id or "", x_device_name or "")
         return info
     except FileServiceError as exc:
         await session.rollback()
@@ -93,15 +168,19 @@ async def rename(
     payload: FileRenameRequest,
     ws: Workspace = Depends(get_owned_workspace),
     session: AsyncSession = Depends(get_session),
+    x_device_id: str | None = Header(default=None),
+    x_device_name: str | None = Header(default=None),
 ) -> dict:
     root = workspace_root(ws.id)
-    old_rel = normalize_rel(payload.path)
     try:
         new_rel = rename_entry(root, payload.path, payload.new_name)
+        old_rel = normalize_rel(payload.path)
         await record_file_meta(session, ws.id, root, old_rel, removed=True)
         await record_file_meta(session, ws.id, root, new_rel)
         add_audit(session, "file.rename", user_id=ws.user_id, workspace_id=ws.id, detail=f"{old_rel} -> {new_rel}")
+        await _record_event(session, ws, "file.rename", f"重命名 {old_rel} → {new_rel}", new_rel, x_device_id or "", x_device_name or "")
         await session.commit()
+        await _broadcast(ws, "file.renamed", {"old_path": old_rel, "path": new_rel}, x_device_id or "", x_device_name or "")
         return {"path": new_rel}
     except FileServiceError as exc:
         await session.rollback()
@@ -113,6 +192,8 @@ async def delete(
     path: str,
     ws: Workspace = Depends(get_owned_workspace),
     session: AsyncSession = Depends(get_session),
+    x_device_id: str | None = Header(default=None),
+    x_device_name: str | None = Header(default=None),
 ) -> dict:
     root = workspace_root(ws.id)
     rel = normalize_rel(path)
@@ -120,7 +201,9 @@ async def delete(
         delete_entry(root, path)
         await record_file_meta(session, ws.id, root, rel, removed=True)
         add_audit(session, "file.delete", user_id=ws.user_id, workspace_id=ws.id, detail=rel)
+        await _record_event(session, ws, "file.delete", f"删除 {rel}", rel, x_device_id or "", x_device_name or "")
         await session.commit()
+        await _broadcast(ws, "file.deleted", {"path": rel}, x_device_id or "", x_device_name or "")
         return {"ok": True, "path": rel}
     except FileServiceError as exc:
         await session.rollback()
@@ -133,6 +216,8 @@ async def upload(
     dir: str = Form(""),
     ws: Workspace = Depends(get_owned_workspace),
     session: AsyncSession = Depends(get_session),
+    x_device_id: str | None = Header(default=None),
+    x_device_name: str | None = Header(default=None),
 ) -> dict:
     root = workspace_root(ws.id)
     saved: list[str] = []
@@ -146,7 +231,9 @@ async def upload(
         for rel in saved:
             await record_file_meta(session, ws.id, root, rel)
         add_audit(session, "file.upload", user_id=ws.user_id, workspace_id=ws.id, detail=",".join(saved)[:500])
+        await _record_event(session, ws, "file.upload", f"上传 {', '.join(saved)[:120]}", ",".join(saved[:5]), x_device_id or "", x_device_name or "")
         await session.commit()
+        await _broadcast(ws, "file.uploaded", {"paths": saved}, x_device_id or "", x_device_name or "")
         return {"saved": saved}
     except FileServiceError as exc:
         await session.rollback()

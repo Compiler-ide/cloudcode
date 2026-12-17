@@ -1,3 +1,4 @@
+import { getDeviceId, getDeviceName } from './device';
 import type {
   AiModelsResult,
   AiProvider,
@@ -70,6 +71,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  headers.set('X-Device-Id', getDeviceId());
+  headers.set('X-Device-Name', encodeURIComponent(getDeviceName()));
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -120,15 +123,27 @@ export const getTree = (wsId: string) =>
   apiFetch<{ entries: TreeNode[] }>(`/api/v1/workspaces/${wsId}/files/tree`);
 
 export const readFile = (wsId: string, path: string) =>
-  apiFetch<{ path: string; content: string }>(
+  apiFetch<{ path: string; content: string; version?: string }>(
     `/api/v1/workspaces/${wsId}/files/content?path=${encodeURIComponent(path)}`,
   );
 
-export const saveFile = (wsId: string, path: string, content: string) =>
-  apiFetch<{ path: string; size: number }>(`/api/v1/workspaces/${wsId}/files/content`, {
-    method: 'PUT',
-    body: JSON.stringify({ path, content }),
-  });
+export const saveFile = (
+  wsId: string,
+  path: string,
+  content: string,
+  expectedVersion?: string | null,
+) =>
+  apiFetch<{ path: string; size: number; version?: string }>(
+    `/api/v1/workspaces/${wsId}/files/content`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        path,
+        content,
+        expected_version: expectedVersion || undefined,
+      }),
+    },
+  );
 
 export const createEntry = (wsId: string, path: string, isDir: boolean) =>
   apiFetch<{ path: string; is_dir: boolean }>(`/api/v1/workspaces/${wsId}/files/create`, {
@@ -358,3 +373,17 @@ export async function streamAgentResume(
   });
   await readSse(resp, onEvent);
 }
+
+// ---------- 多端同步（v0.0.5） ----------
+export const listSyncProjects = () => apiFetch<import('./types').SyncProject[]>('/api/v1/sync/projects');
+
+export const listProjectChanges = (wsId: string, since?: string) =>
+  apiFetch<{
+    workspace_id: string;
+    name: string;
+    events: import('./types').ProjectEventItem[];
+    conversations: number;
+    online_devices: number;
+  }>(
+    `/api/v1/sync/projects/${encodeURIComponent(wsId)}/changes${since ? `?since=${encodeURIComponent(since)}` : ''}`,
+  );

@@ -2866,3 +2866,137 @@ code {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ==========================================================================
+   多端同步（v0.0.5）
+   ========================================================================== */
+.sync-ribbon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: linear-gradient(90deg, rgba(91, 157, 255, 0.1), rgba(139, 124, 255, 0.08));
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-1);
+  flex-wrap: wrap;
+}
+.sync-dot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(63, 185, 80, 0.16);
+  color: var(--green);
+  flex-shrink: 0;
+}
+.sync-dot.reconnecting {
+  background: rgba(227, 179, 65, 0.16);
+  color: var(--yellow);
+}
+.sync-dot.offline {
+  background: rgba(248, 81, 73, 0.14);
+  color: var(--red);
+}
+.sync-label b {
+  color: var(--text-0);
+}
+.sync-devices {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sync-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(10, 16, 26, 0.6);
+  border: 1px solid var(--border-strong);
+  color: var(--text-1);
+  max-width: 150px;
+}
+.sync-device.me {
+  border-color: rgba(91, 157, 255, 0.5);
+  color: #cfe0ff;
+}
+.sync-device .me-tag {
+  font-style: normal;
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(91, 157, 255, 0.2);
+  color: #a9c8ff;
+}
+.sync-more {
+  color: var(--text-2);
+}
+.sync-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(91, 157, 255, 0.1);
+  border: 1px solid rgba(91, 157, 255, 0.28);
+  color: #cfe0ff;
+  font-size: 11.5px;
+}
+.sync-banner.conflict {
+  background: rgba(227, 179, 65, 0.12);
+  border-color: rgba(227, 179, 65, 0.4);
+  color: #f2d99a;
+}
+.sync-banner b {
+  color: #fff;
+}
+.sync-banner .btn {
+  flex-shrink: 0;
+}
+.sb-item.ok {
+  color: var(--green);
+}
+.sb-item.warn {
+  color: var(--yellow);
+}
+
+/* 工作台：在线设备 + 项目同步元信息 */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-1);
+  background: rgba(63, 185, 80, 0.1);
+  border: 1px solid rgba(63, 185, 80, 0.24);
+}
+.ws-sync-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-2);
+  margin-top: 2px;
+  min-width: 0;
+}
+.ws-sync-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.ws-sync-meta .online {
+  color: var(--green);
+}
+.ws-sync-meta .latest {
+  max-width: 100%;
+  color: var(--text-1);
+  font-style: italic;
+}

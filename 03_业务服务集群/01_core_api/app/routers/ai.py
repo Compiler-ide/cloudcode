@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from ..db import SessionLocal, get_session
 from ..deps import get_current_user
-from ..models import AuditLog, Conversation, Message, User, Workspace
+from ..models import AuditLog, Conversation, Message, ProjectEvent, User, Workspace
 from ..schemas import AiTestRequest, ChatRequest
 from ..services.ai_providers import detect_provider, provider_presets, upstream_headers
 
@@ -162,6 +162,18 @@ async def chat(
             detail=f"conversation={conversation.id}",
         )
     )
+    try:
+        session.add(
+            ProjectEvent(
+                workspace_id=workspace.id,
+                user_id=user.id,
+                event_type="ai.chat",
+                summary="AI 对话：" + payload.message.strip().splitlines()[0][:80],
+                path=payload.context_path or "",
+            )
+        )
+    except Exception:  # noqa: BLE001
+        pass
     await session.commit()
 
     conv_id = conversation.id

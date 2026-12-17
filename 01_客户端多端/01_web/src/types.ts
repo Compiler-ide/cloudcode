@@ -53,6 +53,7 @@ export type OpenTab = {
   content: string;
   savedContent: string;
   language: string;
+  version?: string;
 };
 
 export type AiMessage = {
@@ -138,3 +139,37 @@ export type AgentEvent =
   | { type: 'delta'; text: string }
   | { type: 'done'; run_id?: string; text?: string }
   | { type: 'error'; message: string };
+
+export type SyncDevice = {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  online: boolean;
+  workspace_id?: string | null;
+  file?: string | null;
+  last_seen?: number;
+};
+
+export type ProjectEventItem = {
+  id: string;
+  type: string;
+  summary: string;
+  path: string;
+  device_name: string;
+  origin?: string;
+  created_at: string;
+};
+
+export type SyncProject = {
+  id: string;
+  name: string;
+  template: string;
+  mode: string;
+  files: number;
+  dirs: number;
+  event_count: number;
+  latest_event: ProjectEventItem | null;
+  online_devices: number;
+  created_at: string;
+  updated_at: string;
+};

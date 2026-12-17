@@ -86,3 +86,19 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectEvent(Base):
+    """项目变更流水（跨端同步与"项目记录"）：写操作成功后由路由层写入。"""
+
+    __tablename__ = "project_events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    workspace_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    summary: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    device_id: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    device_name: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

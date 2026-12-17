@@ -6,6 +6,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +53,12 @@ def safe_resolve(root: Path, rel: str, allow_root: bool = False) -> Path:
     if not allow_root and target == root_res:
         raise FileServiceError("路径不能为空", 400)
     return target
+
+
+def _join_rel(*parts: str) -> str:
+    """拼接相对路径片段，忽略空串与首尾斜杠（根目录下 rename 时避免出现 "/name"）。"""
+    cleaned = [str(p).strip("/") for p in parts if p]
+    return normalize_rel("/".join(cleaned))
 
 
 def rel_of(root: Path, target: Path) -> str:
@@ -158,7 +165,7 @@ def rename_entry(root: Path, rel: str, new_name: str) -> str:
     dest = target.parent / name
     if dest.exists():
         raise FileServiceError("目标名称已存在", 409)
-    safe_resolve(root, rel_of(root, dest.parent) + "/" + name)
+    safe_resolve(root, _join_rel(rel_of(root, dest.parent), name))
     target.rename(dest)
     return rel_of(root, dest)
 
@@ -210,16 +217,15 @@ async def record_file_meta(
     rel = normalize_rel(rel)
     if not rel:
         return
-    rows = (
-        await session.execute(
-            select(FileMeta).where(
-                FileMeta.workspace_id == workspace_id,
-                (FileMeta.path == rel) | (FileMeta.path.like(f"{rel}/%")),
-            )
+    # 用批量 DELETE 而不是逐行 session.delete：同一会话里刚 INSERT 的待写行不会被 delete() 感知，
+    # 连续两次记录同一路径会触发 (workspace_id, path) 唯一约束。
+    await session.execute(
+        sa_delete(FileMeta).where(
+            FileMeta.workspace_id == workspace_id,
+            (FileMeta.path == rel) | (FileMeta.path.like(f"{rel}/%")),
         )
-    ).scalars().all()
-    for row in rows:
-        await session.delete(row)
+    )
+    await session.flush()
     if removed:
         return
     target = root / rel
