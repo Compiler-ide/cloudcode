@@ -1,5 +1,9 @@
 # CloudCode · 云端网页版 VS Code（v0.0.1 MVP）
 
+<p align="center">
+  <img src="00_产品与架构设计/02_原型与视觉/brand/logo_1024.png" alt="CloudCode 图标" width="128" />
+</p>
+
 在浏览器里打开一个类 VS Code 的云端 IDE：Monaco 编辑器 + xterm.js 终端 + 文件管理 + 体积图上传/导出 + AI 编程副驾驶（OpenAI-compatible，支持 BYOK）。后端 FastAPI 模块化单体，生产可切 PostgreSQL + Redis + Docker 沙箱，本地无这些依赖时自动降级为 SQLite + 进程内缓存 + 本地进程沙箱。
 
 - 版本：`VERSION` = `0.0.3`（预览版 · Docker 沙箱终端修复 + 线上部署）
