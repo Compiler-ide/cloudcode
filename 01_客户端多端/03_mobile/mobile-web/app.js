@@ -116,6 +116,8 @@ const state = {
 
 // ---------------- 同步（SSE，账号级） ----------------
 let syncStop = null;
+let syncLastSeq = 0; // 断线续传游标（v0.0.7）
+let syncInstance = '';
 function startSync() {
   if (syncStop) syncStop();
   let stopped = false;
@@ -131,6 +133,7 @@ function startSync() {
       platform: 'mobile',
     });
     if (state.projectId) params.set('workspace_id', state.projectId);
+    if (syncLastSeq > 0) params.set('last_event_id', String(syncLastSeq));
     try {
       const resp = await fetch(`${API_BASE}/api/v1/sync/stream?${params}`, {
         headers: { Authorization: `Bearer ${getToken()}` },
@@ -150,7 +153,19 @@ function startSync() {
         for (const part of parts) {
           const data = part.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
           if (!data) continue;
-          try { onSyncEvent(JSON.parse(data)); } catch { /* ignore */ }
+          try {
+            const evt = JSON.parse(data);
+            if (evt.type === 'connected') {
+              if (evt.instance && syncInstance && evt.instance !== syncInstance) syncLastSeq = 0;
+              if (evt.instance) syncInstance = evt.instance;
+              if (typeof evt.latest_seq === 'number' && evt.latest_seq < syncLastSeq) syncLastSeq = 0;
+            }
+            if (typeof evt.seq === 'number') {
+              if (evt.seq <= syncLastSeq) continue;
+              syncLastSeq = evt.seq;
+            }
+            onSyncEvent(evt);
+          } catch { /* ignore */ }
         }
       }
     } catch (e) {

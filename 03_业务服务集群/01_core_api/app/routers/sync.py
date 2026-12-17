@@ -58,6 +58,17 @@ async def _user_from_request(request: Request, token_q: str | None) -> User | No
         return await session.get(User, user_id)
 
 
+def _parse_last_event_id(request: Request, raw: str | None) -> int | None:
+    """解析续传游标：优先标准 `Last-Event-ID` 头，其次 `?last_event_id=` 查询参数。"""
+    value = (request.headers.get("last-event-id") or raw or "").strip()
+    if not value:
+        return None
+    try:
+        return max(0, int(value))
+    except ValueError:
+        return None
+
+
 @router.get("/stream")
 async def sync_stream(
     request: Request,
@@ -66,6 +77,7 @@ async def sync_stream(
     device_name: str = Query(default=""),
     platform: str = Query(default="web"),
     workspace_id: str | None = Query(default=None),
+    last_event_id: str | None = Query(default=None),
 ):
     user = await _user_from_request(request, token)
     if user is None:
@@ -81,6 +93,12 @@ async def sync_stream(
     if workspace_id:
         await hub.touch(device_id, workspace_id=workspace_id)
 
+    # 断线续传（v0.0.7）：客户端带 Last-Event-ID / last_event_id 时，先补发遗漏事件
+    resume_from = _parse_last_event_id(request, last_event_id)
+    replay_events = hub.replay(user.id, resume_from) if resume_from is not None else []
+    # 补发过的最大 seq：队列里可能重复投递同一事件，跳过避免重复
+    replay_through = int(replay_events[-1].get("seq") or 0) if replay_events else 0
+
     async def generate():
         yield hub.sse(
             {
@@ -89,8 +107,13 @@ async def sync_stream(
                 "device_id": device_id,
                 "user_id": user.id,
                 "devices": hub.devices(user.id),
+                "latest_seq": hub.latest_seq(user.id),
+                "instance": hub.instance_id,
+                "resumed_count": len(replay_events),
             }
         )
+        for old_evt in replay_events:
+            yield hub.sse(old_evt)
         await hub.publish(
             user.id,
             "device.online",
@@ -108,6 +131,8 @@ async def sync_stream(
                     yield ": keepalive\n\n"
                     sub.last_seen = time.time()
                     continue
+                if int(evt.get("seq") or 0) <= replay_through:
+                    continue  # 已在补发中投递过
                 yield hub.sse(evt)
         finally:
             await hub.disconnect(device_id, sub)

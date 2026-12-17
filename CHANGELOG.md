@@ -2,6 +2,37 @@
 
 格式遵循 Keep a Changelog 的简化版；版本号遵循 `VERSION` 规则（预览版 v0.0.x / 测试版 v0.1.x / 正式版 v1.x）。
 
+## [v0.0.7] — 2026-12-17 — 上线工程基线（Alembic / SSE 断线续传 / 压测）
+
+### 新增
+- **Alembic 正式数据库迁移**（`alembic 1.20.1`，MIT）
+  - `alembic.ini`（纯 ASCII，规避 Windows configparser 按 GBK 读 UTF-8 注释报错）、`migrations/env.py`（异步引擎 + `Base.metadata` + SQLite batch）、`migrations/versions/3c57010feb7a_initial_schema_v0_0_7.py`（7 表 + 索引/唯一约束基线）
+  - `app/db.py:init_db()` 改为启动自动 `upgrade head`（worker 线程执行）；旧库（有表无 `alembic_version`）先补 `conversations.updated_at` 再 `stamp head`；已在 head 时快速路径跳过迁移；移除 `create_all` + PRAGMA 手改列
+  - `backend.Dockerfile` 复制 `alembic.ini` 与 `migrations/`
+  - 新增 `tests/test_migrations.py`（2 项：建表/索引/唯一约束/版本记录/幂等/downgrade base/`init_db` 幂等）
+- **SSE 断线续传（Last-Event-ID）**
+  - `SyncHub`：每账号 256 条事件环形缓冲（`MAX_REPLAY_EVENTS`）、`latest_seq()` / `replay()`、`instance_id`（重启检测）、SSE 帧带 `id: <seq>` 行
+  - `routers/sync.py`：`Last-Event-ID` 头 / `?last_event_id=` 解析；`connected` 增加 `latest_seq`/`instance`/`resumed_count`；连接后先补发遗漏事件（队列中已补发 seq 跳过）
+  - Web `src/sync.ts`、手机 `app.js`：`lastSeq`/`serverInstance` 游标、重连带 `last_event_id`、按 seq 去重、实例变化/seq 回退重置
+  - 新增 `tests/test_sync.py` 2 项（环形上限与账号隔离、SSE 头续传补发）
+- **轻量压测脚本与基线报告**
+  - `scripts/loadtest.py`（httpx asyncio，注册/登录/建项目/SSE/读写/树/项目概览；`--users/--duration/--out`）
+  - `08_测试与质量/04_performance/02_压测报告_v0.0.7.md` + `loadtest_v0.0.7.json`（6 VU × 8s：581 请求 ≈41 req/s，SSE 文件事件 226，错误 0）
+- **文档**：`04_接口契约/07_上线工程基线_v0.0.7.md`；`05_多端同步与设备协议` 追加断线续传章节；路线图/技术来源矩阵（0701/0702/0703）更新
+
+### 验证
+- 后端 `uv run python -m pytest` → **46 passed**（42 + test_migrations 2 + test_sync 2）
+- Alembic CLI 实测：空库 `alembic upgrade head` → 7 业务表 + alembic_version；`alembic downgrade base` 清空
+- 压测：独立 DATA_DIR 启动 uvicorn，`scripts/loadtest.py --users 6 --duration 8` → error_count=0
+- 前端 `npx tsc --noEmit` 0 error；`vite build` 成功并更新 `dist/`
+- 桌面端 `cargo build --release` 重建（嵌入最新 dist）并验证可启动
+- 仓库迁移：本地与远端切换为 SHA-1 仓库 `Compiler-ide/cloudcode`（原 `Compiler-ide/ide` 已删除）
+
+### 已知限制
+- SSE 重放缓冲 / SyncHub / Agent 运行缓冲仍为进程内单实例；多实例需 Redis Pub/Sub
+- Alembic 基线仅覆盖当前 7 表；后续模型变更必须走 `revision --autogenerate`
+- 压测为本机/NAS+SQLite 冒烟基线，不代表 ECS + PG + Redis 生产容量
+
 ## [v0.0.6] — 2026-12-17 — 代码智能 / 副驾驶 / 文件历史 / 管理后台 / 跨端 AI 与断线补齐
 
 ### 新增

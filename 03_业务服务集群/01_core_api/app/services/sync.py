@@ -15,6 +15,8 @@ import hashlib
 import json
 import logging
 import time
+import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from typing import Any
 logger = logging.getLogger("cloudcode.sync")
 
 MAX_EVENTS_PER_DEVICE = 64
+MAX_REPLAY_EVENTS = 256  # 每账号最近事件环形缓冲（SSE Last-Event-ID 断线续传上限）
 MAX_DEVICES_PER_USER = 32
 HEARTBEAT_SECONDS = 20.0
 DEVICE_TIMEOUT_SECONDS = 90.0
@@ -60,6 +63,10 @@ class SyncHub:
         self._subs: dict[str, Subscriber] = {}  # device_id -> Subscriber
         self._lock = asyncio.Lock()
         self._seq = 0
+        # 进程实例标识：客户端重连发现实例变化（服务重启，seq 归零）时重置本地游标
+        self.instance_id = uuid.uuid4().hex[:8]
+        # 每账号最近事件环形缓冲：SSE 断线重连带 Last-Event-ID 时可补发遗漏事件（v0.0.7）
+        self._history: dict[str, deque[dict[str, Any]]] = {}
 
     # ---- 订阅管理 ----
     async def register(self, *, user_id: str, device_id: str, device_name: str = "", platform: str = "web") -> Subscriber:
@@ -167,6 +174,11 @@ class SyncHub:
             "origin": origin_device_id or "",
             "payload": payload or {},
         }
+        buf = self._history.get(user_id)
+        if buf is None:
+            buf = deque(maxlen=MAX_REPLAY_EVENTS)
+            self._history[user_id] = buf
+        buf.append(event)
         delivered = 0
         for sub in list(self._subs.values()):
             if sub.user_id != user_id:
@@ -185,9 +197,25 @@ class SyncHub:
                 logger.debug("sync publish skip %s: %s", sub.device_id, exc)
         return delivered
 
+    def latest_seq(self, user_id: str) -> int:
+        """该账号在缓冲中的最新事件序号（无事件返回 0）。"""
+        buf = self._history.get(user_id)
+        if not buf:
+            return 0
+        return int(buf[-1].get("seq") or 0)
+
+    def replay(self, user_id: str, last_event_id: int) -> list[dict[str, Any]]:
+        """返回该账号 seq 大于 last_event_id 的缓冲事件（按时间序，最多 MAX_REPLAY_EVENTS 条）。"""
+        buf = self._history.get(user_id)
+        if not buf:
+            return []
+        return [e for e in list(buf) if int(e.get("seq") or 0) > last_event_id]
+
     @staticmethod
     def sse(event: dict[str, Any]) -> str:
-        return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        # 标准 SSE 的 id 行：浏览器 EventSource / 客户端可据此回传 Last-Event-ID 续传
+        prefix = f"id: {event['seq']}\n" if event.get("seq") is not None else ""
+        return f"{prefix}data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
 _HUB: SyncHub | None = None
@@ -211,6 +239,7 @@ __all__ = [
     "DEVICE_TIMEOUT_SECONDS",
     "MAX_DEVICES_PER_USER",
     "MAX_EVENTS_PER_DEVICE",
+    "MAX_REPLAY_EVENTS",
     "Subscriber",
     "SyncHub",
     "file_version",

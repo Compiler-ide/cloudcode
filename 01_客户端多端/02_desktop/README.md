@@ -1,6 +1,6 @@
 # CloudCode 桌面端（Tauri 2 壳）
 
-> 版本：v0.0.6 ｜ 状态：已可编译运行（Rust 1.99.1 / Tauri 2.13.1，`cargo build` 通过）
+> 版本：v0.0.7 ｜ 状态：已可编译运行（Rust 1.99.1 / Tauri 2.13.1，`cargo build` 通过）
 
 ## 方案
 

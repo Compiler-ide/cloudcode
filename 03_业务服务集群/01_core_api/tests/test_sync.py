@@ -261,3 +261,76 @@ def test_ai_settings_shared_in_memory() -> None:
         # 缺字段 → 400
         bad = client.post("/api/v1/sync/ai-settings", headers=headers, json={"device_id": "pc-1", "base_url": "", "model": "m", "api_key": "k"})
         assert bad.status_code == 400
+
+
+# ---------------- v0.0.7：SSE 断线续传（Last-Event-ID） ----------------
+
+
+async def test_hub_replay_and_ring_limit() -> None:
+    hub = sync_mod.SyncHub()
+    await hub.publish("u1", "file.updated", {"path": "a.py"})
+    seq1 = hub.latest_seq("u1")
+    await hub.publish("u2", "file.updated", {"path": "other.py"})
+    await hub.publish("u1", "file.updated", {"path": "b.py"})
+    seq2 = hub.latest_seq("u1")
+    assert seq2 > seq1
+
+    missed = hub.replay("u1", seq1)
+    assert [e["payload"]["path"] for e in missed] == ["b.py"]
+    assert all(e["seq"] > seq1 and e["payload"].get("path") != "other.py" for e in missed)
+    assert hub.replay("u1", seq2) == []
+    assert hub.replay("u-unknown", 0) == []
+
+    # 环形缓冲上限：只保留最近 MAX_REPLAY_EVENTS 条
+    for i in range(sync_mod.MAX_REPLAY_EVENTS + 5):
+        await hub.publish("u3", "tick", {"i": i})
+    buf = hub.replay("u3", 0)
+    assert len(buf) == sync_mod.MAX_REPLAY_EVENTS
+    assert buf[-1]["payload"]["i"] == sync_mod.MAX_REPLAY_EVENTS + 4
+    # SSE 标准 id 行
+    assert hub.sse(buf[-1]).startswith(f"id: {buf[-1]['seq']}\n")
+
+
+def test_sync_stream_replays_missed_events_with_last_event_id() -> None:
+    """断线期间发布的事件：带 Last-Event-ID 重连时补发（含 connected.resumed_count）。"""
+    with client:
+        headers = _auth()
+        token = headers["Authorization"].split(" ", 1)[1]
+        uid = client.get("/api/v1/auth/me", headers=headers).json()["id"]
+        hub = sync_mod.get_hub()
+        before = hub.latest_seq(uid)
+
+        asyncio.run(hub.publish(uid, "file.updated", {"path": "missed-1.py", "version": "v1"}))
+        asyncio.run(hub.publish(uid, "file.deleted", {"path": "missed-2.py"}))
+        seq_last = hub.latest_seq(uid)
+
+        replayed: list[dict] = []
+        saw_id = False
+        resumed_count = -1
+        with client.stream(
+            "GET",
+            "/api/v1/sync/stream",
+            params={"token": token, "device_id": "resume-dev", "device_name": "续传测试", "platform": "web"},
+            headers={"Last-Event-ID": str(before)},
+        ) as resp:
+            assert resp.status_code == 200
+            for line in resp.iter_lines():
+                if line.startswith("id: "):
+                    saw_id = True
+                if not line.startswith("data:"):
+                    continue
+                data = json.loads(line[5:].strip())
+                if data.get("type") == "connected":
+                    resume_count = data.get("resumed_count", 0)
+                    resumed_count = resume_count
+                    assert "instance" in data and data["latest_seq"] >= seq_last
+                    continue
+                replayed.append(data)
+                if data.get("seq") == seq_last:
+                    break
+
+        assert saw_id, "SSE 事件应带 id: <seq> 行"
+        assert resumed_count >= 2
+        paths = [e["payload"].get("path") for e in replayed if e["type"] in ("file.updated", "file.deleted")]
+        assert paths[-2:] == ["missed-1.py", "missed-2.py"], paths
+        assert all(e["seq"] > before for e in replayed)

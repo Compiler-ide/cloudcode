@@ -19,6 +19,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 # 源码
 COPY 03_业务服务集群/01_core_api/app ./app
+# 数据库迁移（v0.0.7 起启动自动 upgrade head）
+COPY 03_业务服务集群/01_core_api/alembic.ini ./alembic.ini
+COPY 03_业务服务集群/01_core_api/migrations ./migrations
 
 # 前端构建产物（由后端 FastAPI 静态托管；需先在本地或 CI 构建 01_客户端多端/01_web/dist）
 COPY 01_客户端多端/01_web/dist ./frontend_dist

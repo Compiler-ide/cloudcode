@@ -1,6 +1,6 @@
 [package]
 name = "cloudcode-desktop"
-version = "0.0.6"
+version = "0.0.7"
 description = "CloudCode 桌面端（Tauri 2 壳，加载云端 Web 界面，与手机/浏览器同账号同步）"
 edition = "2021"
 

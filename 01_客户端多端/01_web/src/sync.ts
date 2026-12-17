@@ -12,6 +12,9 @@ export type SyncEvent = {
   devices?: SyncDevice[];
   device_id?: string;
   user_id?: string;
+  latest_seq?: number;
+  instance?: string;
+  resumed_count?: number;
 };
 
 export type SyncDevice = {
@@ -46,6 +49,9 @@ export function startSync(options: Options): () => void {
   let retry = 0;
   let retryTimer: number | undefined;
   let heartbeatTimer: number | undefined;
+  // 断线续传游标（v0.0.7）：记录已处理的最大 seq，重连时回传 last_event_id
+  let lastSeq = 0;
+  let serverInstance = '';
 
   const deviceId = getDeviceId();
   const deviceName = getDeviceName();
@@ -77,6 +83,7 @@ export function startSync(options: Options): () => void {
       platform,
     });
     if (options.workspaceId) params.set('workspace_id', options.workspaceId);
+    if (lastSeq > 0) params.set('last_event_id', String(lastSeq));
     try {
       const resp = await fetch(apiUrl(`/api/v1/sync/stream?${params.toString()}`), {
         headers: { Authorization: `Bearer ${getToken() || ''}` },
@@ -105,8 +112,17 @@ export function startSync(options: Options): () => void {
           if (!data) continue;
           try {
             const evt = JSON.parse(data) as SyncEvent;
-            if (evt.type === 'connected' && evt.devices) {
-              options.onDevices?.(evt.devices, evt.devices.length);
+            if (evt.type === 'connected') {
+              // 服务端实例变化（重启，seq 归零）时重置游标，避免新事件被误判为旧事件
+              if (evt.instance && serverInstance && evt.instance !== serverInstance) lastSeq = 0;
+              if (evt.instance) serverInstance = evt.instance;
+              if (typeof evt.latest_seq === 'number' && evt.latest_seq < lastSeq) lastSeq = 0;
+              if (evt.devices) options.onDevices?.(evt.devices, evt.devices.length);
+            }
+            if (typeof evt.seq === 'number') {
+              // 断线续传会补发遗漏事件；重放与实时队列重叠时按 seq 去重
+              if (evt.seq <= lastSeq) continue;
+              lastSeq = evt.seq;
             }
             if (evt.type === 'device.online' || evt.type === 'device.offline') {
               void refreshDevices();

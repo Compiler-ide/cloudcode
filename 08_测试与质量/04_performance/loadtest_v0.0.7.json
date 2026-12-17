@@ -1,0 +1,92 @@
+{
+  "base": "http://127.0.0.1:8041",
+  "health": {
+    "status": "ok",
+    "version": "0.0.6"
+  },
+  "users": 6,
+  "duration_s": 14.03,
+  "total_requests": 581,
+  "rps": 41.4,
+  "sse_file_events": 226,
+  "status_codes": {
+    "auth.login:200": 6,
+    "auth.register:201": 6,
+    "file.create:201": 49,
+    "file.read:200": 100,
+    "file.read:404": 30,
+    "file.write:200": 181,
+    "files.tree:200": 142,
+    "sync.projects:200": 61,
+    "workspace.create:201": 6
+  },
+  "latency": {
+    "auth.login": {
+      "count": 6,
+      "p50_ms": 50.44,
+      "p95_ms": 95.74,
+      "p99_ms": 95.74,
+      "max_ms": 95.74,
+      "avg_ms": 59.66
+    },
+    "auth.register": {
+      "count": 6,
+      "p50_ms": 1483.94,
+      "p95_ms": 2551.02,
+      "p99_ms": 2551.02,
+      "max_ms": 2551.02,
+      "avg_ms": 1578.79
+    },
+    "file.create": {
+      "count": 49,
+      "p50_ms": 73.54,
+      "p95_ms": 194.23,
+      "p99_ms": 283.8,
+      "max_ms": 283.8,
+      "avg_ms": 88.85
+    },
+    "file.read": {
+      "count": 130,
+      "p50_ms": 17.29,
+      "p95_ms": 52.05,
+      "p99_ms": 102.34,
+      "max_ms": 125.66,
+      "avg_ms": 22.67
+    },
+    "file.write": {
+      "count": 181,
+      "p50_ms": 100.4,
+      "p95_ms": 242.46,
+      "p99_ms": 396.43,
+      "max_ms": 473.65,
+      "avg_ms": 114.41
+    },
+    "files.tree": {
+      "count": 142,
+      "p50_ms": 17.8,
+      "p95_ms": 50.59,
+      "p99_ms": 64.21,
+      "max_ms": 67.64,
+      "avg_ms": 20.8
+    },
+    "sync.projects": {
+      "count": 61,
+      "p50_ms": 26.09,
+      "p95_ms": 64.92,
+      "p99_ms": 71.35,
+      "max_ms": 98.3,
+      "avg_ms": 28.92
+    },
+    "workspace.create": {
+      "count": 6,
+      "p50_ms": 115.98,
+      "p95_ms": 440.31,
+      "p99_ms": 440.31,
+      "max_ms": 440.31,
+      "avg_ms": 195.2
+    }
+  },
+  "errors": [],
+  "error_count": 0,
+  "workspaces_created": 6
+}
